@@ -55,9 +55,7 @@ impl OracleEmbedding {
         let model = self.model_name.clone();
 
         tokio::task::spawn_blocking(move || {
-            let guard = conn
-                .lock()
-                .map_err(|e| anyhow::anyhow!("Connection lock poisoned: {e}"))?;
+            let guard = super::lock_conn(&conn)?;
 
             if let Some((schema, name)) = model.split_once('.') {
                 let sql =

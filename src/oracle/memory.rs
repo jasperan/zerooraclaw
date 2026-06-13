@@ -180,48 +180,32 @@ impl Memory for OracleMemory {
 
             // Vector similarity search using inline VECTOR_EMBEDDING for query
             let vector_result: anyhow::Result<()> = (|| {
-                let (sql, params): (String, Vec<Box<dyn oracle::sql_type::ToSql>>) =
-                    if let Some(ref sid) = session_id {
-                        (
-                            format!(
-                                "SELECT memory_id, key, content, category,
-                                        TO_CHAR(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS ts,
-                                        session_id,
-                                        VECTOR_DISTANCE(embedding, VECTOR_EMBEDDING({model} USING :1 AS DATA), COSINE) AS dist
-                                 FROM ZERO_MEMORIES
-                                 WHERE agent_id = :2
-                                   AND embedding IS NOT NULL
-                                   AND session_id = :3
-                                 ORDER BY dist ASC
-                                 FETCH FIRST :4 ROWS ONLY"
-                            ),
-                            vec![
-                                Box::new(query_str.clone()),
-                                Box::new(agent_id.clone()),
-                                Box::new(sid.clone()),
-                                Box::new(limit_i64),
-                            ],
-                        )
-                    } else {
-                        (
-                            format!(
-                                "SELECT memory_id, key, content, category,
-                                        TO_CHAR(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS ts,
-                                        session_id,
-                                        VECTOR_DISTANCE(embedding, VECTOR_EMBEDDING({model} USING :1 AS DATA), COSINE) AS dist
-                                 FROM ZERO_MEMORIES
-                                 WHERE agent_id = :2
-                                   AND embedding IS NOT NULL
-                                 ORDER BY dist ASC
-                                 FETCH FIRST :3 ROWS ONLY"
-                            ),
-                            vec![
-                                Box::new(query_str.clone()),
-                                Box::new(agent_id.clone()),
-                                Box::new(limit_i64),
-                            ],
-                        )
-                    };
+                // Binds: :1 = query text, :2 = agent_id, then an optional
+                // session_id predicate, and finally the FETCH FIRST limit.
+                let mut sql = format!(
+                    "SELECT memory_id, key, content, category,
+                            TO_CHAR(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS ts,
+                            session_id,
+                            VECTOR_DISTANCE(embedding, VECTOR_EMBEDDING({model} USING :1 AS DATA), COSINE) AS dist
+                     FROM ZERO_MEMORIES
+                     WHERE agent_id = :2
+                       AND embedding IS NOT NULL"
+                );
+
+                let mut params: Vec<Box<dyn oracle::sql_type::ToSql>> =
+                    vec![Box::new(query_str.clone()), Box::new(agent_id.clone())];
+
+                if let Some(ref sid) = session_id {
+                    let _ = write!(sql, " AND session_id = :{}", params.len() + 1);
+                    params.push(Box::new(sid.clone()));
+                }
+
+                let _ = write!(
+                    sql,
+                    " ORDER BY dist ASC FETCH FIRST :{} ROWS ONLY",
+                    params.len() + 1
+                );
+                params.push(Box::new(limit_i64));
 
                 let param_refs: Vec<&dyn oracle::sql_type::ToSql> =
                     params.iter().map(|p| p.as_ref()).collect();
@@ -276,46 +260,34 @@ impl Memory for OracleMemory {
                     .collect();
                 let like_pattern = format!("%{escaped_query}%");
 
-                let (sql, params): (String, Vec<Box<dyn oracle::sql_type::ToSql>>) =
-                    if let Some(ref sid) = session_id {
-                        (
-                            "SELECT memory_id, key, content, category,
-                                    TO_CHAR(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS ts,
-                                    session_id
-                             FROM ZERO_MEMORIES
-                             WHERE agent_id = :1
-                               AND (LOWER(content) LIKE LOWER(:2) ESCAPE '\\' OR LOWER(key) LIKE LOWER(:3) ESCAPE '\\')
-                               AND session_id = :4
-                             ORDER BY updated_at DESC
-                             FETCH FIRST :5 ROWS ONLY"
-                                .to_string(),
-                            vec![
-                                Box::new(agent_id.clone()),
-                                Box::new(like_pattern.clone()),
-                                Box::new(like_pattern.clone()),
-                                Box::new(sid.clone()),
-                                Box::new(limit_i64),
-                            ],
-                        )
-                    } else {
-                        (
-                            "SELECT memory_id, key, content, category,
-                                    TO_CHAR(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS ts,
-                                    session_id
-                             FROM ZERO_MEMORIES
-                             WHERE agent_id = :1
-                               AND (LOWER(content) LIKE LOWER(:2) ESCAPE '\\' OR LOWER(key) LIKE LOWER(:3) ESCAPE '\\')
-                             ORDER BY updated_at DESC
-                             FETCH FIRST :4 ROWS ONLY"
-                                .to_string(),
-                            vec![
-                                Box::new(agent_id.clone()),
-                                Box::new(like_pattern.clone()),
-                                Box::new(like_pattern.clone()),
-                                Box::new(limit_i64),
-                            ],
-                        )
-                    };
+                // Binds: :1 = agent_id, :2/:3 = LIKE pattern (content/key), then
+                // an optional session_id predicate, and finally the FETCH limit.
+                let mut sql = String::from(
+                    "SELECT memory_id, key, content, category,
+                            TO_CHAR(created_at, 'YYYY-MM-DD\"T\"HH24:MI:SS') AS ts,
+                            session_id
+                     FROM ZERO_MEMORIES
+                     WHERE agent_id = :1
+                       AND (LOWER(content) LIKE LOWER(:2) ESCAPE '\\' OR LOWER(key) LIKE LOWER(:3) ESCAPE '\\')",
+                );
+
+                let mut params: Vec<Box<dyn oracle::sql_type::ToSql>> = vec![
+                    Box::new(agent_id.clone()),
+                    Box::new(like_pattern.clone()),
+                    Box::new(like_pattern.clone()),
+                ];
+
+                if let Some(ref sid) = session_id {
+                    let _ = write!(sql, " AND session_id = :{}", params.len() + 1);
+                    params.push(Box::new(sid.clone()));
+                }
+
+                let _ = write!(
+                    sql,
+                    " ORDER BY updated_at DESC FETCH FIRST :{} ROWS ONLY",
+                    params.len() + 1
+                );
+                params.push(Box::new(limit_i64));
 
                 let param_refs: Vec<&dyn oracle::sql_type::ToSql> =
                     params.iter().map(|p| p.as_ref()).collect();
