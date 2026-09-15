@@ -9,7 +9,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # - Python: python3, pip
 # - Network: ping, dnsutils
 RUN apt-get update && apt-get install -y curl && \
-    curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && \
+    curl -fsSL --proto '=https' --tlsv1.2 https://deb.nodesource.com/setup_20.x | bash - && \
     apt-get install -y \
     nodejs \
     wget git vim nano unzip zip \

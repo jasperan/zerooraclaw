@@ -252,9 +252,22 @@ impl Channel for WebhookChannel {
             .route(&listen_path, post(handle_webhook))
             .with_state(state);
 
-        let addr = std::net::SocketAddr::from(([0, 0, 0, 0], self.listen_port));
+        // Bind loopback when no signature secret is configured: with no secret, verify_signature
+        // accepts every caller, so publishing the port on all interfaces would expose an
+        // unauthenticated ingress into the agent. Configure a secret to accept remote webhooks.
+        let bind_ip = if self.secret.is_some() {
+            [0, 0, 0, 0]
+        } else {
+            tracing::warn!(
+                "Webhook channel has no secret configured; binding 127.0.0.1 only. \
+                 Set a webhook secret to accept remote callbacks."
+            );
+            [127, 0, 0, 1]
+        };
+        let addr = std::net::SocketAddr::from((bind_ip, self.listen_port));
         tracing::info!(
-            "Webhook channel listening on http://0.0.0.0:{}{} ...",
+            "Webhook channel listening on http://{}:{}{} ...",
+            std::net::IpAddr::from(bind_ip),
             self.listen_port,
             self.listen_path
         );
