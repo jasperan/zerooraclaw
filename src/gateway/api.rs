@@ -972,6 +972,7 @@ fn mask_sensitive_fields(config: &crate::config::Config) -> crate::config::Confi
     mask_optional_secret(&mut masked.web_search.brave_api_key);
     mask_optional_secret(&mut masked.storage.provider.config.db_url);
     mask_optional_secret(&mut masked.memory.qdrant.api_key);
+    mask_required_secret(&mut masked.oracle.password);
     if let Some(cloudflare) = masked.tunnel.cloudflare.as_mut() {
         mask_required_secret(&mut cloudflare.token);
     }
@@ -1090,6 +1091,7 @@ fn restore_masked_sensitive_fields(
         &mut incoming.memory.qdrant.api_key,
         &current.memory.qdrant.api_key,
     );
+    restore_required_secret(&mut incoming.oracle.password, &current.oracle.password);
     if let (Some(incoming_tunnel), Some(current_tunnel)) = (
         incoming.tunnel.cloudflare.as_mut(),
         current.tunnel.cloudflare.as_ref(),
@@ -1671,6 +1673,7 @@ mod tests {
             token: "cf-token".to_string(),
         });
         cfg.memory.qdrant.api_key = Some("qdrant-key".to_string());
+        cfg.oracle.password = "oracle-db-pass".to_string();
         cfg.channels_config.wati = Some(crate::config::schema::WatiConfig {
             api_token: "wati-token".to_string(),
             api_url: "https://live-mt-server.wati.io".to_string(),
@@ -1743,6 +1746,7 @@ mod tests {
             Some(MASKED_SECRET)
         );
         assert_eq!(parsed.memory.qdrant.api_key.as_deref(), Some(MASKED_SECRET));
+        assert_eq!(parsed.oracle.password, MASKED_SECRET);
         assert_eq!(
             parsed
                 .channels_config
@@ -1807,6 +1811,7 @@ mod tests {
             domain: None,
         });
         current.memory.qdrant.api_key = Some("qdrant-real".to_string());
+        current.oracle.password = "oracle-real".to_string();
         current.channels_config.wati = Some(crate::config::schema::WatiConfig {
             api_token: "wati-real".to_string(),
             api_url: "https://live-mt-server.wati.io".to_string(),
@@ -1881,6 +1886,7 @@ mod tests {
             ngrok.auth_token = MASKED_SECRET.to_string();
         }
         incoming.memory.qdrant.api_key = Some(MASKED_SECRET.to_string());
+        incoming.oracle.password = MASKED_SECRET.to_string();
         if let Some(wati) = incoming.channels_config.wati.as_mut() {
             wati.api_token = MASKED_SECRET.to_string();
         }
@@ -1929,6 +1935,7 @@ mod tests {
             hydrated.memory.qdrant.api_key.as_deref(),
             Some("qdrant-real")
         );
+        assert_eq!(hydrated.oracle.password, "oracle-real");
         assert_eq!(
             hydrated
                 .channels_config
