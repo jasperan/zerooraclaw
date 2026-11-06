@@ -84,9 +84,7 @@ fn apply_oracle_env_from_config(config: &Config) {
         if let Some(wallet_path) = &config.oracle.wallet_path {
             std::env::set_var("ZEROORACLAW_ORACLE_WALLET_PATH", wallet_path);
         }
-        if !config.oracle.password.is_empty() {
-            std::env::set_var("ZEROORACLAW_ORACLE_PASSWORD", &config.oracle.password);
-        }
+        memory::set_oracle_config_password(&config.oracle.password);
     }
 }
 

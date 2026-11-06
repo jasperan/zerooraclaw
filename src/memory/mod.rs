@@ -108,6 +108,17 @@ pub fn create_oracle_memory_from_config(
     create_oracle_memory(&mgr)
 }
 
+/// Oracle password from `config.toml`, held in-process only. It is deliberately not mirrored into
+/// the process environment, which stdio MCP servers and cron jobs inherit.
+static ORACLE_CONFIG_PASSWORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Record the configured Oracle password for `resolve_oracle_config` (ignored when empty).
+pub fn set_oracle_config_password(password: &str) {
+    if !password.is_empty() {
+        let _ = ORACLE_CONFIG_PASSWORD.set(password.to_string());
+    }
+}
+
 fn resolve_oracle_config() -> anyhow::Result<OracleConfig> {
     let mut cfg = OracleConfig::default();
 
@@ -127,6 +138,9 @@ fn resolve_oracle_config() -> anyhow::Result<OracleConfig> {
     }
     if let Ok(password) = std::env::var("ZEROORACLAW_ORACLE_PASSWORD") {
         cfg.password = password;
+    }
+    if let Some(password) = ORACLE_CONFIG_PASSWORD.get() {
+        cfg.password.clone_from(password);
     }
     if let Ok(mode) = std::env::var("ZEROORACLAW_ORACLE_MODE") {
         cfg.mode = mode;
@@ -501,8 +515,20 @@ mod tests {
             backend: "sqlite".into(),
             ..MemoryConfig::default()
         };
+
         let mem = create_memory(&cfg, tmp.path(), None).unwrap();
         assert_eq!(mem.name(), "sqlite");
+    }
+
+    #[test]
+    fn oracle_config_password_is_used_without_env_export() {
+        set_oracle_config_password("in-process-only-pass");
+        let cfg = resolve_oracle_config().unwrap();
+        assert_eq!(cfg.password, "in-process-only-pass");
+        assert!(
+            std::env::var("ZEROORACLAW_ORACLE_PASSWORD")
+                .map_or(true, |v| v != "in-process-only-pass")
+        );
     }
 
     #[test]
