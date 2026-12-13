@@ -91,7 +91,7 @@ build_kernel() {
     resolved_features="$resolved_features,$FEATURES"
   fi
   echo "prepare-kernel: $DISTRIBUTION for $triple; features: $resolved_features" >&2
-  (cd "$REPO_ROOT" && cargo build --locked --profile "$PROFILE" --bin zeroclaw --target "$triple" --no-default-features --features "$resolved_features")
+  (cd "$REPO_ROOT" && cargo build --locked --profile "$PROFILE" --bin zerooraclaw --target "$triple" --no-default-features --features "$resolved_features")
   local dir="release"
   [[ "$PROFILE" != "release" ]] && dir="$PROFILE"
   echo "$REPO_ROOT/target/$triple/$dir/zeroclaw$exe"

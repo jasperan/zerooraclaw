@@ -207,7 +207,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry,sharing=locked \
         -p zerocode
 
     mkdir -p /rootfs/usr/bin /rootfs/usr/share/zeroclawlabs/web/dist
-    cp /target/${TARGET}/release/zeroclaw /rootfs/usr/bin/zeroclaw
+    cp /target/${TARGET}/release/zerooraclaw /rootfs/usr/bin/zeroclaw
     cp /target/${TARGET}/release/zerocode /rootfs/usr/bin/zerocode
 EOF
 
@@ -308,7 +308,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry,sharing=locked \
         -p zerocode
 
     mkdir -p /rootfs/usr/bin /rootfs/usr/share/zeroclawlabs/web/dist
-    cp /target/${TARGET}/release/zeroclaw /rootfs/usr/bin/zeroclaw
+    cp /target/${TARGET}/release/zerooraclaw /rootfs/usr/bin/zeroclaw
     cp /target/${TARGET}/release/zerocode /rootfs/usr/bin/zerocode
 EOF
 

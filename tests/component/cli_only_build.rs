@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 const NO_DASHBOARD: &str = "This ZeroClaw build has no dashboard or web gateway";
 
 fn zeroclaw(config_dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+    Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
         .arg("--config-dir")
         .arg(config_dir)
         .args(args)

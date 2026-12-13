@@ -100,6 +100,9 @@ pub enum MemoryBackendKind {
     /// Hybrid local SQLite + external Lucid CLI
     /// (`crates/zeroclaw-memory/src/lucid.rs`).
     Lucid,
+    /// Oracle AI Database with in-database ONNX embeddings and AI Vector
+    /// Search (`crates/zeroclaw-oracle/src/memory.rs`).
+    Oracle,
 }
 
 /// Per-agent workspace and cross-agent access configuration.
@@ -435,6 +438,7 @@ external_peers = ["@user_1", "@user_2"]
             (MemoryBackendKind::Qdrant, "\"qdrant\""),
             (MemoryBackendKind::Markdown, "\"markdown\""),
             (MemoryBackendKind::Lucid, "\"lucid\""),
+            (MemoryBackendKind::Oracle, "\"oracle\""),
         ];
         for (kind, expected) in cases {
             let json = serde_json::to_string(&kind).unwrap();

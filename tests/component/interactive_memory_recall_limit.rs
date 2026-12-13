@@ -182,7 +182,7 @@ async fn first_turn_request(
     // variable overrides the fixture config (`ZEROCLAW_memory__auto_save`, for
     // one), and the developer's HOME must not reach the run. It keeps PATH
     // and, on Windows, SystemRoot, without which sockets fail to initialize.
-    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_zeroclaw"));
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_zerooraclaw"));
     command.env_clear().env("HOME", home).env("RUST_LOG", "off");
     for key in ["PATH", "SystemRoot"] {
         if let Some(value) = std::env::var_os(key) {

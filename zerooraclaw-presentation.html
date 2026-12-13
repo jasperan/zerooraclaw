@@ -1,0 +1,1323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ZeroOraClaw - Presentation</title>
+<link href="https://api.fontshare.com/v2/css?f[]=clash-display@400,500,600,700&f[]=satoshi@400,500,700&display=swap" rel="stylesheet">
+<style>
+/* ── BASE ── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --steel-0: #0e1113;   /* deepest: code, page edges */
+  --steel-1: #14181a;   /* page */
+  --steel-2: #1b1f22;   /* panel */
+  --steel-3: #23282c;   /* raised */
+  --rule: rgba(232, 233, 230, 0.09);
+  --rule-2: rgba(232, 233, 230, 0.18);
+  --fg: #e8e9e6;
+  --fg-2: #a5aaa7;
+  --fg-3: #7d8481;
+  --accent: #e0a23c;
+  --font-display: 'Clash Display', system-ui, sans-serif;
+  --font-body: 'Satoshi', system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html {
+  scroll-snap-type: y mandatory;
+  scroll-behavior: smooth;
+  overflow-x: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .reveal { opacity: 1 !important; transform: none !important; transition: none !important; }
+}
+
+body {
+  background: var(--steel-1);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 17px;
+  line-height: 1.6;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── SLIDE ── */
+.slide {
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow: hidden;
+  scroll-snap-align: start;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 64px;
+}
+
+.slide-inner {
+  position: relative;
+  width: 100%;
+  max-width: 1080px;
+  text-align: left;
+  padding-left: 64px;
+}
+
+/* signature: an etched drawing-sheet corner tick on every content block */
+.slide-inner::before,
+.slide-inner::after {
+  content: '';
+  position: absolute;
+  background: var(--accent);
+  opacity: 0.45;
+}
+.slide-inner::before {
+  left: 0;
+  top: 0;
+  width: 40px;
+  height: 1px;
+}
+.slide-inner::after {
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 40px;
+}
+
+.slide-number {
+  position: absolute;
+  bottom: 24px;
+  right: 32px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+  z-index: 2;
+}
+
+/* ── TYPE ── */
+h1 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 64px;
+  line-height: 1.06;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+
+h2 {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 42px;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+h3 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 20px;
+  line-height: 1.3;
+  color: var(--fg);
+}
+
+h4 {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 13px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  color: var(--fg);
+}
+
+p, li {
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--fg-2);
+}
+
+.subtitle {
+  font-size: 16px;
+  color: var(--fg-3);
+  margin-top: 8px;
+  max-width: 72ch;
+}
+
+.tagline {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--fg-2);
+  letter-spacing: 0;
+  margin-top: 20px;
+  max-width: 56ch;
+}
+
+.lead {
+  font-size: 18px;
+  line-height: 1.6;
+  color: var(--fg-2);
+  max-width: 60ch;
+  margin-top: 20px;
+}
+
+.meta-line {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  color: var(--fg-3);
+  margin-top: 32px;
+}
+
+.meta-line span + span::before {
+  content: ' · ';
+  color: var(--fg-3);
+}
+
+/* ── SECTION DIVIDER ── */
+.section-slide {
+  background: var(--steel-0);
+}
+.section-slide .slide-inner {
+  padding-left: 64px;
+}
+.section-tab {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  margin-bottom: 20px;
+}
+.section-slide h1 {
+  font-size: 56px;
+}
+
+/* ── CARDS ── */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 16px;
+  width: 100%;
+  max-width: 1000px;
+  margin-top: 32px;
+}
+
+.card {
+  background: var(--steel-2);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 20px;
+  text-align: left;
+}
+
+.card h4 {
+  margin-bottom: 6px;
+}
+.card p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--fg-3);
+}
+
+/* ── STATS ── */
+.stats-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0 32px;
+  margin-top: 40px;
+  max-width: 900px;
+}
+
+.stat {
+  border-top: 1px solid var(--rule-2);
+  padding-top: 12px;
+}
+
+.stat-value {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 40px;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.stat:first-child .stat-value {
+  color: var(--accent);
+}
+
+.stat-label {
+  font-size: 13px;
+  color: var(--fg-3);
+  margin-top: 2px;
+}
+
+/* ── CODE ── */
+.code-block {
+  background: var(--steel-0);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 16px 18px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--fg-2);
+  text-align: left;
+  white-space: pre;
+  overflow-x: auto;
+  max-width: 900px;
+  width: 100%;
+  margin-top: 24px;
+}
+
+.code-block .keyword { color: var(--accent); }
+.code-block .type { color: var(--fg); }
+.code-block .string { color: var(--fg-2); }
+.code-block .comment { color: var(--fg-3); }
+.code-block .func { color: var(--fg); }
+.code-block code { color: var(--fg); }
+
+/* ── FLOW ── */
+.flow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+}
+
+.flow-box {
+  background: none;
+  border: 1px solid var(--rule-2);
+  border-radius: 4px;
+  padding: 10px 16px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.flow-col {
+  flex-direction: column;
+  align-items: stretch;
+}
+.flow-col .flow-box { text-align: center; }
+.flow-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+}
+.flow-split .flow-box { text-align: center; }
+
+.flow-arrow {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--fg-3);
+}
+
+/* ── LISTS ── */
+.feature-list {
+  list-style: none;
+  text-align: left;
+  max-width: 800px;
+  margin-top: 20px;
+}
+
+.feature-list li {
+  position: relative;
+  padding: 8px 0 8px 16px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 15px;
+  color: var(--fg-2);
+}
+
+.feature-list li:last-child { border-bottom: 0; }
+
+.feature-list li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.85em;
+  width: 4px;
+  height: 4px;
+  background: var(--fg-3);
+}
+
+/* ── TAGS ── */
+.tag-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  max-width: 1000px;
+  margin-top: 24px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 2.1;
+  color: var(--fg-2);
+}
+
+.tag {
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+}
+
+.tag + .tag::before {
+  content: ' · ';
+  color: var(--fg-3);
+}
+
+/* ── COLOPHON ── */
+.colophon {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  color: var(--fg-3);
+  margin-top: 32px;
+}
+
+/* ── TWO COLUMNS ── */
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+  width: 100%;
+  max-width: 1000px;
+  text-align: left;
+  margin-top: 32px;
+}
+
+.two-col > div > h3 {
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--fg-3);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--rule-2);
+  margin-bottom: 12px;
+}
+
+/* ── ARCHITECTURE ── */
+.arch-diagram {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 32px;
+  width: 100%;
+  max-width: 900px;
+  border-left: 1px solid var(--rule-2);
+  padding-left: 24px;
+}
+
+.arch-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.arch-connector { display: none; }
+
+/* ── REVEAL ── */
+.reveal {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.24s var(--ease), transform 0.24s var(--ease);
+}
+
+.reveal.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* ── NAV DOTS ── */
+#nav-dots {
+  position: fixed;
+  right: 20px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 1000;
+}
+
+.nav-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rule-2);
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease);
+  border: none;
+  padding: 0;
+}
+
+.nav-dot:hover { background: var(--fg-3); }
+.nav-dot.active { background: var(--accent); }
+
+/* ── RESPONSIVE ── */
+@media (max-height: 760px) {
+  .slide { padding: 40px 56px; }
+  h1 { font-size: 50px; }
+  h2 { font-size: 34px; }
+  .card { padding: 16px; }
+  .card p { font-size: 13px; }
+  .card-grid { margin-top: 24px; gap: 12px; }
+  .stats-row { margin-top: 28px; }
+  .stat-value { font-size: 32px; }
+  .code-block { padding: 12px 14px; font-size: 11.5px; margin-top: 16px; }
+  p, li { font-size: 15.5px; }
+  .two-col { gap: 28px; margin-top: 24px; }
+}
+
+@media (max-height: 620px) {
+  .slide { padding: 28px 48px; }
+  h1 { font-size: 38px; }
+  h2 { font-size: 26px; }
+  .lead { font-size: 15px; margin-top: 12px; }
+  .tagline { font-size: 12.5px; margin-top: 12px; }
+  .subtitle, p, li { font-size: 14px; }
+  .card { padding: 12px; }
+  .code-block { font-size: 10.5px; line-height: 1.6; }
+  .stat-value { font-size: 26px; }
+  .slide-inner { padding-left: 40px; }
+}
+
+@media (max-width: 900px) {
+  .slide { padding: 40px 24px; }
+  .slide-inner { padding-left: 32px; max-width: 100%; }
+  h1 { font-size: 38px; }
+  h2 { font-size: 28px; }
+  .two-col { grid-template-columns: 1fr; gap: 24px; }
+  .stats-row { grid-template-columns: repeat(2, 1fr); }
+  #nav-dots { display: none; }
+  .slide-number { right: 24px; bottom: 16px; }
+}
+
+</style>
+</head>
+<body>
+
+<nav id="nav-dots"></nav>
+
+<!-- ════════════════════════════════════════ SLIDE 1: TITLE ════════════════════════════════════════ -->
+<section class="slide" data-title="Title">
+  <div class="slide-inner reveal">
+    <h1>ZeroOraClaw</h1>
+    <p class="lead">A Rust agent framework whose memory, sessions, transcripts, state and config all live in Oracle AI Database.</p>
+    <p class="tagline">Gateway, 70 tools, 18 channels, 13 backends. One binary you run and watch.</p>
+    <p class="meta-line"><span>v0.6.5-oracle.1</span><span>Rust 1.87+</span><span>Edition 2024</span><span>MIT OR Apache-2.0</span></p>
+  </div>
+  <span class="slide-number">01</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 2: THE PITCH ════════════════════════════════════════ -->
+<section class="slide" data-title="The Pitch">
+  <div class="slide-inner reveal">
+    <h2>By the Numbers</h2>
+    <div class="stats-row">
+      <div class="stat">
+        <div class="stat-value">520</div>
+        <div class="stat-label">.rs files</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">30</div>
+        <div class="stat-label">modules</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">70</div>
+        <div class="stat-label">tools</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">18</div>
+        <div class="stat-label">channels</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">13</div>
+        <div class="stat-label">LLM providers</div>
+      </div>
+    </div>
+    <p class="subtitle">
+      A fork of ZeroClaw with every persistence layer replaced by Oracle AI Database.
+    </p>
+    <p class="colophon">Counted in the repository at v0.6.5-oracle.1.</p>
+  
+  </div>
+  <span class="slide-number">02</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 3: WHY ORACLE ════════════════════════════════════════ -->
+<section class="slide" data-title="Why Oracle">
+  <div class="slide-inner reveal">
+    <h2>Why <span>Oracle</span>?</h2>
+    <div class="card-grid">
+      <div class="card">
+        <h4>In-DB ONNX Embeddings</h4>
+        <p>Generate vectors inside the database. No external embedding service. Lower latency, zero network hops.</p>
+      </div>
+      <div class="card">
+        <h4>AI Vector Search</h4>
+        <p>Native vector indexing with HNSW and IVF. Hybrid search combining FTS + vectors with RRF scoring.</p>
+      </div>
+      <div class="card">
+        <h4>ACID Guarantees</h4>
+        <p>Full transactional isolation for multi-agent workloads. No eventual consistency surprises.</p>
+      </div>
+      <div class="card">
+        <h4>Multi-Agent Isolation</h4>
+        <p>Session-level partitioning. Each agent gets its own namespace, history, and memory scope.</p>
+      </div>
+      <div class="card">
+        <h4>26ai Free Tier</h4>
+        <p>Always-free Oracle Cloud tier. Run production workloads at zero cost with ARM A1.Flex instances.</p>
+      </div>
+      <div class="card">
+        <h4>Pure Rust Driver</h4>
+        <p>No InstantClient dependency. Compiles and runs anywhere Rust does, including Alpine containers.</p>
+      </div>
+    </div>
+  
+  </div>
+  <span class="slide-number">03</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 4: ARCHITECTURE ════════════════════════════════════════ -->
+<section class="slide" data-title="Architecture">
+  <div class="slide-inner reveal">
+    <h2>Architecture Overview</h2>
+    <div class="arch-diagram">
+      <div class="arch-row">
+        <div class="flow-box">Discord</div>
+        <div class="flow-box">Telegram</div>
+        <div class="flow-box">Slack</div>
+        <div class="flow-box">CLI</div>
+        <div class="flow-box">HTTP</div>
+        <div class="flow-box">+13 more</div>
+      </div>
+      <div class="arch-connector">|</div>
+      <div class="flow-box">
+        <span>Agent Core</span> &nbsp;(dispatcher + classifier + scheduler)
+      </div>
+      <div class="arch-connector">|</div>
+      <div class="arch-row">
+        <div class="flow-box">Safety Layer</div>
+        <div class="flow-box">LLM Providers</div>
+        <div class="flow-box">70 tools</div>
+        <div class="flow-box">Skills</div>
+      </div>
+      <div class="arch-connector">|</div>
+      <div class="flow-box">
+        <span>Oracle AI Database</span> &nbsp;(memory, sessions, prompts, embeddings)
+      </div>
+    </div>
+  
+  </div>
+  <span class="slide-number">04</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 5: SECTION - Agent Core ════════════════════════════════════════ -->
+<section class="slide section-slide" data-title="Section: Agent Core">
+  <div class="slide-inner reveal">
+    <span class="section-tab">01</span>
+    <h1>Agent Core</h1>
+    <p class="subtitle">Dispatcher, classifier and scheduler, in one loop.</p>
+  
+  </div>
+  <span class="slide-number">05</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 6: AGENT LOOP ════════════════════════════════════════ -->
+<section class="slide" data-title="Agent Loop">
+  <div class="slide-inner reveal">
+    <h2>The Agent Loop</h2>
+    <div class="flow">
+      <div class="flow-box">Inbound Message</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">Safety Check</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">Dispatcher</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">LLM Call</div>
+    </div>
+    <div class="flow">
+      <div class="flow-box">LLM Response</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">Tool Execution</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">Safety Check</div>
+      <div class="flow-arrow">&rarr;</div>
+      <div class="flow-box">Response</div>
+    </div>
+    <div class="code-block">
+<span class="keyword">loop</span> {
+      <span class="keyword">let</span> msg = channel.<span class="func">recv</span>().<span class="keyword">await</span>?;
+      <span class="keyword">let</span> safe = safety.<span class="func">check_inbound</span>(&amp;msg).<span class="keyword">await</span>?;
+      <span class="keyword">let</span> plan = dispatcher.<span class="func">classify_and_route</span>(safe).<span class="keyword">await</span>?;
+      <span class="keyword">let</span> response = agent.<span class="func">execute</span>(plan).<span class="keyword">await</span>?;
+      channel.<span class="func">send</span>(response).<span class="keyword">await</span>?;
+}
+</div>
+  
+  </div>
+  <span class="slide-number">06</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 7: AGENT FEATURES ════════════════════════════════════════ -->
+<section class="slide" data-title="Agent Features">
+  <div class="slide-inner reveal">
+    <h2>Agent Features</h2>
+    <div class="card-grid">
+      <div class="card">
+        <h4>Classifier</h4>
+        <p>Categorizes incoming messages by intent, urgency, and required capabilities before routing.</p>
+      </div>
+      <div class="card">
+        <h4>Context Analyzer</h4>
+        <p>Inspects conversation history, session state, and relevant memories to build rich context.</p>
+      </div>
+      <div class="card">
+        <h4>Context Compressor</h4>
+        <p>Summarizes long conversations to keep within token budgets without losing critical detail.</p>
+      </div>
+      <div class="card">
+        <h4>Personality Engine</h4>
+        <p>Psychographic 9-dimension profile shapes tone, formality, and communication style per user.</p>
+      </div>
+      <div class="card">
+        <h4>Thinking / Reasoning</h4>
+        <p>Extended reasoning mode with chain-of-thought traces. Visible scratchpad for complex tasks.</p>
+      </div>
+      <div class="card">
+        <h4>Scheduler</h4>
+        <p>Background job scheduling with heartbeat, cron routines, and priority queuing.</p>
+      </div>
+    </div>
+  
+  </div>
+  <span class="slide-number">07</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 8: SECTION - Channels ════════════════════════════════════════ -->
+<section class="slide section-slide" data-title="Section: Channels">
+  <div class="slide-inner reveal">
+    <span class="section-tab">02</span>
+    <h1>Channels</h1>
+    <p class="subtitle">Eighteen channels behind one trait.</p>
+  
+  </div>
+  <span class="slide-number">08</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 9: CHANNELS GRID 1 ════════════════════════════════════════ -->
+<section class="slide" data-title="Channels (1/2)">
+  <div class="slide-inner reveal">
+    <h2>Communication Channels</h2>
+    <div class="tag-grid">
+      <div class="tag">Discord</div>
+      <div class="tag">Telegram</div>
+      <div class="tag">Slack</div>
+      <div class="tag">Signal</div>
+      <div class="tag">IRC</div>
+      <div class="tag">Email (IMAP/SMTP)</div>
+      <div class="tag">Gmail</div>
+      <div class="tag">iMessage</div>
+      <div class="tag">Matrix</div>
+      <div class="tag">Mattermost</div>
+      <div class="tag">Lark</div>
+      <div class="tag">Bluesky</div>
+      <div class="tag">DingTalk</div>
+      <div class="tag">WhatsApp</div>
+      <div class="tag">CLI / REPL</div>
+      <div class="tag">HTTP Webhook</div>
+      <div class="tag">WebSocket</div>
+      <div class="tag">WASM Channels</div>
+    </div>
+    <div class="code-block">
+<span class="comment">// Every channel implements the same trait</span>
+<span class="keyword">pub trait</span> <span class="type">Channel</span>: <span class="type">Send</span> + <span class="type">Sync</span> {
+      <span class="keyword">fn</span> <span class="func">name</span>(&amp;<span class="keyword">self</span>) -> &amp;<span class="type">str</span>;
+      <span class="keyword">async fn</span> <span class="func">start</span>(&amp;<span class="keyword">self</span>) -> <span class="type">Result</span>&lt;<span class="type">MessageStream</span>&gt;;
+      <span class="keyword">async fn</span> <span class="func">send</span>(&amp;<span class="keyword">self</span>, resp: <span class="type">OutgoingResponse</span>) -> <span class="type">Result</span>&lt;()&gt;;
+}
+</div>
+  
+  </div>
+  <span class="slide-number">09</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 10: SECTION - Tools ════════════════════════════════════════ -->
+<section class="slide section-slide" data-title="Section: Tools">
+  <div class="slide-inner reveal">
+    <span class="section-tab">03</span>
+    <h1>Tools</h1>
+    <p class="subtitle">Seventy tools, every one implementing the same trait.</p>
+  
+  </div>
+  <span class="slide-number">10</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 11: 70+ TOOLS ════════════════════════════════════════ -->
+<section class="slide" data-title="Tool Catalog">
+  <div class="slide-inner reveal">
+    <h2>Tool Catalog</h2>
+    <div class="card-grid">
+      <div class="card">
+        <h4>File Ops</h4>
+        <p>Read, write, search, glob, tree, diff</p>
+      </div>
+      <div class="card">
+        <h4>Shell</h4>
+        <p>Sandboxed command execution with Docker isolation</p>
+      </div>
+      <div class="card">
+        <h4>Browser</h4>
+        <p>Fetch, render, screenshot, extract content</p>
+      </div>
+      <div class="card">
+        <h4>Memory</h4>
+        <p>Write, search, read, tree across multiple backends</p>
+      </div>
+      <div class="card">
+        <h4>HTTP Client</h4>
+        <p>Request builder with auth, headers, body parsing</p>
+      </div>
+      <div class="card">
+        <h4>Web Search</h4>
+        <p>Multi-provider web search aggregation</p>
+      </div>
+      <div class="card">
+        <h4>MCP</h4>
+        <p>Model Context Protocol client for external tool servers</p>
+      </div>
+      <div class="card">
+        <h4>Delegation</h4>
+        <p>Spawn sub-agents for parallel task execution</p>
+      </div>
+      <div class="card">
+        <h4>Cron / Routines</h4>
+        <p>Scheduled recurring tasks and heartbeat checks</p>
+      </div>
+      <div class="card">
+        <h4>Image / PDF</h4>
+        <p>OCR, generation, PDF parsing, vision-based analysis</p>
+      </div>
+      <div class="card">
+        <h4>Git / Jira / Notion</h4>
+        <p>Dev workflow integrations for project management</p>
+      </div>
+      <div class="card">
+        <h4>SOP Tools</h4>
+        <p>Standard operating procedure execution and tracking</p>
+      </div>
+    </div>
+  
+  </div>
+  <span class="slide-number">11</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 12: TOOL SAFETY ════════════════════════════════════════ -->
+<section class="slide" data-title="Tool Safety">
+  <div class="slide-inner reveal">
+    <h2>Tool Security Model</h2>
+    <div class="two-col">
+      <div>
+        <h3>SecurityPolicy Injection</h3>
+        <ul class="feature-list">
+          <li>Every tool call gets a SecurityPolicy context</li>
+          <li>Approval gates for destructive operations</li>
+          <li>Network allowlists for HTTP-capable tools</li>
+          <li>Credential injection scoped per-tool</li>
+          <li>Fuel metering and memory limits (WASM)</li>
+        </ul>
+      </div>
+      <div class="code-block">
+<span class="keyword">pub trait</span> <span class="type">Tool</span>: <span class="type">Send</span> + <span class="type">Sync</span> {
+      <span class="keyword">fn</span> <span class="func">name</span>(&amp;<span class="keyword">self</span>) -> &amp;<span class="type">str</span>;
+      <span class="keyword">fn</span> <span class="func">description</span>(&amp;<span class="keyword">self</span>) -> &amp;<span class="type">str</span>;
+      <span class="keyword">fn</span> <span class="func">parameters</span>(&amp;<span class="keyword">self</span>) -> <span class="type">JsonSchema</span>;
+      <span class="keyword">async fn</span> <span class="func">execute</span>(
+          &amp;<span class="keyword">self</span>,
+          args: <span class="type">Value</span>,
+          policy: &amp;<span class="type">SecurityPolicy</span>,
+      ) -> <span class="type">Result</span>&lt;<span class="type">ToolOutput</span>&gt;;
+}
+</div>
+    </div>
+  
+  </div>
+  <span class="slide-number">12</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 13: SECTION - LLM ════════════════════════════════════════ -->
+<section class="slide section-slide" data-title="Section: LLM Providers">
+  <div class="slide-inner reveal">
+    <span class="section-tab">04</span>
+    <h1>LLM Providers</h1>
+    <p class="subtitle">Thirteen backends behind one interface.</p>
+  
+  </div>
+  <span class="slide-number">13</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 14: LLM BACKENDS ════════════════════════════════════════ -->
+<section class="slide" data-title="LLM Backends">
+  <div class="slide-inner reveal">
+    <h2>Provider Backends</h2>
+    <div class="tag-grid">
+      <div class="tag">OpenAI</div>
+      <div class="tag">Anthropic</div>
+      <div class="tag">Azure OpenAI</div>
+      <div class="tag">AWS Bedrock</div>
+      <div class="tag">Ollama</div>
+      <div class="tag">OpenRouter</div>
+      <div class="tag">Google Gemini</div>
+      <div class="tag">NearAI</div>
+      <div class="tag">Tinfoil</div>
+      <div class="tag">OpenAI Compatible</div>
+      <div class="tag">WASM LLM</div>
+      <div class="tag">Fireworks</div>
+      <div class="tag">DeepSeek</div>
+    </div>
+    <div class="card-grid cols-2">
+      <div class="card">
+        <h4>ReliableProvider</h4>
+        <p>Fallback chains across providers. If primary fails, seamlessly routes to next backend. Zero downtime for the agent.</p>
+      </div>
+      <div class="card">
+        <h4>Unified Trait</h4>
+        <p>Every provider implements LlmProvider. Streaming, tool calling, vision, and structured output through one interface.</p>
+      </div>
+    </div>
+  
+  </div>
+  <span class="slide-number">14</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 15: SECTION - Safety ════════════════════════════════════════ -->
+<section class="slide section-slide" data-title="Section: Safety & Security">
+  <div class="slide-inner reveal">
+    <span class="section-tab">05</span>
+    <h1>Safety &amp; Security</h1>
+    <p class="subtitle">A check at every boundary between a message and a tool.</p>
+  
+  </div>
+  <span class="slide-number">15</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 16: DEFENSE ════════════════════════════════════════ -->
+<section class="slide" data-title="Defense in Depth">
+  <div class="slide-inner reveal">
+    <h2>Defense in Depth</h2>
+    <div class="card-grid">
+      <div class="card">
+        <h4>Prompt Injection Detection</h4>
+        <p>Multi-layer scanning catches injection attempts before they reach the LLM. Extracted to its own crate.</p>
+      </div>
+      <div class="card">
+        <h4>Trust-Based Attenuation</h4>
+        <p>Skills and tools get different capability ceilings. Installed extensions can't access destructive tools.</p>
+      </div>
+      <div class="card">
+        <h4>Approval Gates</h4>
+        <p>Destructive operations require explicit user approval. Configurable per-tool and per-policy.</p>
+      </div>
+      <div class="card">
+        <h4>Input Validation</h4>
+        <p>Schema-driven validation on every tool argument. Rejects malformed input before execution.</p>
+      </div>
+      <div class="card">
+        <h4>Data Leak Detection</h4>
+        <p>Scans outbound responses for sensitive data patterns (PII, secrets, credentials).</p>
+      </div>
+      <div class="card">
+        <h4>Sandbox Isolation</h4>
+        <p>Docker-based execution sandbox with network proxy, domain allowlists, and credential injection.</p>
+      </div>
+    </div>
+  
+  </div>
+  <span class="slide-number">16</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 17: SECTION - Persistence ════════════════════════════════════════ -->
+<section class="slide section-slide" data-title="Section: Persistence">
+  <div class="slide-inner reveal">
+    <span class="section-tab">06</span>
+    <h1>Persistence</h1>
+    <p class="subtitle">Memory, sessions, transcripts, state and config in one database.</p>
+  
+  </div>
+  <span class="slide-number">17</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 18: ORACLE INTEGRATION ════════════════════════════════════════ -->
+<section class="slide" data-title="Oracle Integration">
+  <div class="slide-inner reveal">
+    <h2>Oracle DB Module</h2>
+    <p class="subtitle">10 files. Pure Rust. No InstantClient.</p>
+    <div class="card-grid cols-2">
+      <div class="card">
+        <h4>connection.rs</h4>
+        <p>Connection pool management, health checks, retry logic</p>
+      </div>
+      <div class="card">
+        <h4>embedding.rs</h4>
+        <p>In-database ONNX model inference for vector generation</p>
+      </div>
+      <div class="card">
+        <h4>memory.rs</h4>
+        <p>Memory backend: write, search, read, delete with vector support</p>
+      </div>
+      <div class="card">
+        <h4>schema.rs</h4>
+        <p>DDL migrations, table creation, index management</p>
+      </div>
+      <div class="card">
+        <h4>session.rs</h4>
+        <p>Session persistence, conversation state, agent isolation</p>
+      </div>
+      <div class="card">
+        <h4>prompt.rs</h4>
+        <p>System prompt versioning and retrieval</p>
+      </div>
+    </div>
+    <div class="code-block">
+<span class="comment">// Pure Rust connection, zero InstantClient</span>
+<span class="keyword">let</span> pool = <span class="type">OraclePool</span>::<span class="func">builder</span>()
+      .<span class="func">connection_string</span>(&amp;config.dsn)
+      .<span class="func">wallet_path</span>(&amp;config.wallet)
+      .<span class="func">max_connections</span>(<span class="string">16</span>)
+      .<span class="func">build</span>().<span class="keyword">await</span>?;
+</div>
+  
+  </div>
+  <span class="slide-number">18</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 19: MEMORY SYSTEM ════════════════════════════════════════ -->
+<section class="slide" data-title="Memory System">
+  <div class="slide-inner reveal">
+    <h2>Memory System</h2>
+    <div class="two-col">
+      <div>
+        <h3>Multiple Backends</h3>
+        <div class="tag-grid">
+          <div class="tag">Oracle AI DB</div>
+          <div class="tag">SQLite</div>
+          <div class="tag">Qdrant</div>
+          <div class="tag">Markdown</div>
+          <div class="tag">Lucid</div>
+        </div>
+        <ul class="feature-list">
+          <li>Hot-swappable backends via config</li>
+          <li>Identity files injected into system prompt</li>
+          <li>AGENTS.md, SOUL.md, USER.md, IDENTITY.md</li>
+          <li>Heartbeat system for proactive execution</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Hybrid Search (RRF)</h3>
+        <div class="flow flow-col">
+          <div class="flow-box">Query</div>
+          <div class="arch-connector">|</div>
+          <div class="flow flow-split">
+            <div class="flow-box">FTS Score</div>
+            <div class="flow-box">Vector Score</div>
+          </div>
+          <div class="arch-connector">|</div>
+          <div class="flow-box">Reciprocal Rank Fusion</div>
+        </div>
+      </div>
+    </div>
+  
+  </div>
+  <span class="slide-number">19</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 20: SECTION - Extensibility ════════════════════════════════════════ -->
+<section class="slide section-slide" data-title="Section: Extensibility">
+  <div class="slide-inner reveal">
+    <span class="section-tab">07</span>
+    <h1>Extensibility</h1>
+    <p class="subtitle">Nine traits, each with its own implementations.</p>
+  
+  </div>
+  <span class="slide-number">20</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 21: SKILLS SYSTEM ════════════════════════════════════════ -->
+<section class="slide" data-title="Skills System">
+  <div class="slide-inner reveal">
+    <h2>Skills System</h2>
+    <p class="subtitle">SKILL.md prompt extensions that shape agent behavior</p>
+    <div class="two-col">
+      <div>
+        <h3>Trust Model</h3>
+        <div class="card">
+          <h4>Trusted Skills</h4>
+          <p>User-placed in ~/.ironclaw/skills/ or workspace. Full tool access.</p>
+        </div>
+        <div class="card">
+          <h4>Installed Skills</h4>
+          <p>From registry. Read-only tools only. Sandboxed by default.</p>
+        </div>
+      </div>
+      <div>
+        <h3>Selection Pipeline</h3>
+        <div class="flow flow-col">
+          <div class="flow-box">Gating (check bin/env/config)</div>
+          <div class="arch-connector">|</div>
+          <div class="flow-box">Scoring (keywords/patterns/tags)</div>
+          <div class="arch-connector">|</div>
+          <div class="flow-box">Budget (fit within SKILLS_MAX_TOKENS)</div>
+          <div class="arch-connector">|</div>
+          <div class="flow-box">Attenuation (trust-based tool ceiling)</div>
+        </div>
+      </div>
+    </div>
+  
+  </div>
+  <span class="slide-number">21</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 22: DEPLOYMENT ════════════════════════════════════════ -->
+<section class="slide" data-title="Deployment">
+  <div class="slide-inner reveal">
+    <h2>Deployment</h2>
+    <div class="card-grid">
+      <div class="card">
+        <h4>Docker Multi-Stage</h4>
+        <p>Minimal final image. Rust builder stage compiles static binary, runtime stage adds only what's needed.</p>
+      </div>
+      <div class="card">
+        <h4>OCI Always-Free</h4>
+        <p>ARM A1.Flex on Oracle Cloud. 4 OCPUs, 24 GB RAM, always free. One-click deployment script.</p>
+      </div>
+      <div class="card">
+        <h4>systemd Service</h4>
+        <p>Built-in service installer. <code>zerooraclaw service install</code> creates and enables the unit.</p>
+      </div>
+    </div>
+    <div class="code-block">
+<span class="comment"># Build and run</span>
+$ <span class="func">cargo</span> build --release
+$ <span class="func">./target/release/zerooraclaw</span> run
+<span class="comment"># Or via Docker</span>
+$ <span class="func">docker</span> build -t zerooraclaw .
+$ <span class="func">docker</span> run -d --env-file .env zerooraclaw
+<span class="comment"># Install as system service</span>
+$ <span class="func">zerooraclaw</span> service install --start
+</div>
+  
+  </div>
+  <span class="slide-number">22</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 23: CORE TRAITS ════════════════════════════════════════ -->
+<section class="slide" data-title="Core Traits">
+  <div class="slide-inner reveal">
+    <h2>Everything is a Trait</h2>
+    <p class="subtitle">Implement the trait, get the layer.</p>
+    <div class="card-grid cols-2">
+      <div class="code-block">
+<span class="keyword">trait</span> <span class="type">Tool</span>          <span class="comment">// 70+ implementations</span>
+<span class="keyword">trait</span> <span class="type">Channel</span>       <span class="comment">// 18+ implementations</span>
+<span class="keyword">trait</span> <span class="type">LlmProvider</span>   <span class="comment">// 13+ backends</span>
+<span class="keyword">trait</span> <span class="type">Database</span>      <span class="comment">// Oracle, SQLite, Qdrant</span>
+<span class="keyword">trait</span> <span class="type">EmbeddingProvider</span>
+</div>
+      <div class="code-block">
+<span class="keyword">trait</span> <span class="type">SuccessEvaluator</span>
+<span class="keyword">trait</span> <span class="type">NetworkPolicyDecider</span>
+<span class="keyword">trait</span> <span class="type">Hook</span>          <span class="comment">// 6 lifecycle points</span>
+<span class="keyword">trait</span> <span class="type">Observer</span>      <span class="comment">// event/metric recording</span>
+<span class="keyword">trait</span> <span class="type">Tunnel</span>        <span class="comment">// CF, ngrok, Tailscale</span>
+</div>
+    </div>
+    <p>
+      Add a new LLM provider? Implement <span>LlmProvider</span>.
+      New chat platform? Implement <span>Channel</span>.
+      New storage? Implement <span>Database</span>.
+    </p>
+  
+  </div>
+  <span class="slide-number">23</span>
+</section>
+
+<!-- ════════════════════════════════════════ SLIDE 24: CLOSING ════════════════════════════════════════ -->
+<section class="slide" data-title="Get Started">
+  <div class="slide-inner reveal">
+    <h1>Get Started</h1>
+    <div class="code-block">
+<span class="comment"># Clone and build</span>
+$ <span class="func">git</span> clone https://github.com/jasperan/zerooraclaw.git
+$ <span class="func">cd</span> zerooraclaw
+$ <span class="func">cp</span> .env.example .env  <span class="comment"># configure Oracle DB + LLM</span>
+$ <span class="func">cargo</span> build --release
+$ <span class="func">./target/release/zerooraclaw</span> run
+</div>
+    <div class="stats-row">
+      <div class="stat">
+        <div class="stat-value">520</div>
+        <div class="stat-label">.rs files</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">70</div>
+        <div class="stat-label">tools</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">18</div>
+        <div class="stat-label">channels</div>
+      </div>
+      <div class="stat">
+        <div class="stat-value">13</div>
+        <div class="stat-label">LLM providers</div>
+      </div>
+    </div>
+    <p class="meta-line"><span>Rust 1.87+</span><span>Edition 2024</span><span>MIT OR Apache-2.0</span></p>
+  
+  </div>
+  <span class="slide-number">24</span>
+</section>
+
+<script>
+class SlidePresentation {
+  constructor() {
+    this.slides = document.querySelectorAll('.slide');
+    this.dots = [];
+    this.currentSlide = 0;
+    this.touchStartY = 0;
+    this.touchStartX = 0;
+
+    this.numberSlides();
+    this.buildNavDots();
+    this.setupIntersectionObserver();
+    this.setupKeyboardNav();
+    this.setupTouchNav();
+  }
+
+  numberSlides() {
+    this.slides.forEach((slide, i) => {
+      const el = slide.querySelector('.slide-number');
+      if (el) el.textContent = String(i + 1).padStart(2, '0') + ' / ' + this.slides.length;
+    });
+  }
+
+  buildNavDots() {
+    const container = document.getElementById('nav-dots');
+    this.slides.forEach((slide, i) => {
+      const dot = document.createElement('button');
+      dot.className = 'nav-dot';
+      dot.setAttribute('aria-label', slide.dataset.title || `Slide ${i + 1}`);
+      dot.addEventListener('click', () => this.goToSlide(i));
+      container.appendChild(dot);
+      this.dots.push(dot);
+    });
+    this.dots[0].classList.add('active');
+  }
+
+  setupIntersectionObserver() {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          const index = Array.from(this.slides).indexOf(entry.target);
+          this.currentSlide = index;
+          this.updateActiveDot(index);
+          this.revealElements(entry.target);
+        }
+      });
+    }, { threshold: 0.5 });
+
+    this.slides.forEach(slide => observer.observe(slide));
+  }
+
+  revealElements(slide) {
+    const els = slide.querySelectorAll('.reveal, .reveal-left, .reveal-right, .reveal-scale');
+    els.forEach(el => el.classList.add('visible'));
+  }
+
+  updateActiveDot(index) {
+    this.dots.forEach(d => d.classList.remove('active'));
+    if (this.dots[index]) this.dots[index].classList.add('active');
+  }
+
+  goToSlide(index) {
+    if (index >= 0 && index < this.slides.length) {
+      this.slides[index].scrollIntoView({ block: 'start' });
+    }
+  }
+
+  setupKeyboardNav() {
+    document.addEventListener('keydown', (e) => {
+      switch(e.key) {
+        case 'ArrowDown':
+        case 'ArrowRight':
+        case ' ':
+        case 'PageDown':
+          e.preventDefault();
+          this.goToSlide(this.currentSlide + 1);
+          break;
+        case 'ArrowUp':
+        case 'ArrowLeft':
+        case 'PageUp':
+          e.preventDefault();
+          this.goToSlide(this.currentSlide - 1);
+          break;
+        case 'Home':
+          e.preventDefault();
+          this.goToSlide(0);
+          break;
+        case 'End':
+          e.preventDefault();
+          this.goToSlide(this.slides.length - 1);
+          break;
+      }
+    });
+  }
+
+  setupTouchNav() {
+    document.addEventListener('touchstart', (e) => {
+      this.touchStartY = e.touches[0].clientY;
+      this.touchStartX = e.touches[0].clientX;
+    }, { passive: true });
+
+    document.addEventListener('touchend', (e) => {
+      const deltaY = this.touchStartY - e.changedTouches[0].clientY;
+      const deltaX = this.touchStartX - e.changedTouches[0].clientX;
+      const absY = Math.abs(deltaY);
+      const absX = Math.abs(deltaX);
+
+      if (absY > 50 && absY > absX) {
+        if (deltaY > 0) {
+          this.goToSlide(this.currentSlide + 1);
+        } else {
+          this.goToSlide(this.currentSlide - 1);
+        }
+      }
+    }, { passive: true });
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  new SlidePresentation();
+});
+</script>
+
+</body>
+</html>

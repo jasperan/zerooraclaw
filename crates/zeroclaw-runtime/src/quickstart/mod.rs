@@ -725,6 +725,7 @@ pub fn snapshot_state(cfg: &Config) -> QuickstartState {
 fn memory_kind_keys() -> Vec<String> {
     use zeroclaw_config::multi_agent::MemoryBackendKind as M;
     [
+        M::Oracle,
         M::Sqlite,
         M::Markdown,
         M::Postgres,
@@ -738,7 +739,7 @@ fn memory_kind_keys() -> Vec<String> {
         // to compile until the contributor decides whether the new backend
         // belongs in the quickstart picker.
         match k {
-            M::Sqlite | M::Markdown | M::Postgres | M::Qdrant | M::Lucid | M::None => (),
+            M::Oracle | M::Sqlite | M::Markdown | M::Postgres | M::Qdrant | M::Lucid | M::None => {}
         }
         serde_json::to_value(k)
             .ok()

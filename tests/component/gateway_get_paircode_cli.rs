@@ -28,7 +28,7 @@ fn seed_config(dir: &Path) {
 }
 
 fn run_get_paircode(dir: &Path, port: u16) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+    Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
         .env("RUST_LOG", "off")
         .args([
             "--config-dir",

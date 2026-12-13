@@ -1077,7 +1077,7 @@ jobs:
           test -n "$FEATURES"
           target="${{ matrix.target }}"
           python3 scripts/ci/verify_release_archive.py manifest \
-            --binary "target/$target/release/zeroclaw" \
+            --binary "target/$target/release/zerooraclaw" \
             --companion "target/$target/release/zerocode" \
             --companion "target/$target/release/zerorelay" \
             --web-dist web/dist --source "$GITHUB_SHA" --target "$target" \

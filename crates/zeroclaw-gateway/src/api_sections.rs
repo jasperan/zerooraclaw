@@ -670,17 +670,21 @@ fn storage_picker(cfg: &zeroclaw_config::schema::Config) -> Vec<PickerItem> {
 
 fn storage_rank(key: &str) -> usize {
     match key {
-        "sqlite" => 0,
-        "postgres" => 1,
-        "qdrant" => 2,
-        "markdown" => 3,
-        "lucid" => 4,
+        "oracle" => 0,
+        "sqlite" => 1,
+        "postgres" => 2,
+        "qdrant" => 3,
+        "markdown" => 4,
+        "lucid" => 5,
         _ => 99,
     }
 }
 
 fn storage_description(key: &str) -> Option<&'static str> {
     match key {
+        "oracle" => Some(
+            "Oracle AI Database: AI Vector Search with in-database ONNX embeddings, FreePDB or Autonomous Database.",
+        ),
         "sqlite" => Some(
             "Safe default for single-node installs: file-based, zero-config, no external service.",
         ),
@@ -2587,7 +2591,9 @@ mod tests {
         let cfg = empty_cfg();
         let items = storage_picker(&cfg);
         let keys: Vec<&str> = items.iter().map(|i| i.key.as_str()).collect();
-        for expected in ["sqlite", "postgres", "qdrant", "markdown", "lucid"] {
+        for expected in [
+            "oracle", "sqlite", "postgres", "qdrant", "markdown", "lucid",
+        ] {
             assert!(
                 keys.contains(&expected),
                 "storage picker must list `{expected}`, got: {keys:?}",

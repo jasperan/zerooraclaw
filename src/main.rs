@@ -987,6 +987,7 @@ mod memory;
 mod migration;
 #[cfg(feature = "agent-runtime")]
 mod observability;
+mod oracle_cli;
 #[cfg(feature = "agent-runtime")]
 mod peripherals;
 #[cfg(feature = "plugins-wasm")]
@@ -1059,7 +1060,7 @@ const VERSION: &str = env!("ZEROCLAW_VERSION");
 
 /// `ZeroClaw` - Zero overhead. Zero compromise. 100% Rust.
 #[derive(Parser, Debug)]
-#[command(name = "zeroclaw")]
+#[command(name = "zerooraclaw")]
 #[command(author = "theonlyhennygod")]
 #[command(version = VERSION)]
 // i18n-exempt: clap derive help — framework requires a compile-time literal
@@ -1374,6 +1375,26 @@ Examples:
     Relay {
         #[command(subcommand)]
         relay_command: RelayCommands,
+    },
+
+    /// Initialize the Oracle AI Database schema, check the ONNX model, seed prompts
+    SetupOracle {
+        /// `[storage.oracle.<alias>]` entry to use (default: the active memory backend)
+        #[arg(long)]
+        storage: Option<String>,
+    },
+
+    /// Inspect what the agent stored in Oracle AI Database
+    OracleInspect {
+        /// What to show beyond row counts: `all` or `memories`
+        #[arg(default_value = "all")]
+        table: String,
+        /// Semantic search query (with `memories`)
+        #[arg(short, long)]
+        search: Option<String>,
+        /// `[storage.oracle.<alias>]` entry to use (default: the active memory backend)
+        #[arg(long)]
+        storage: Option<String>,
     },
 
     /// Emergency stop (not enforced: every form of this command refuses to run)
@@ -2427,7 +2448,8 @@ async fn run_quickstart_cli(
                 }
             }
             QuickstartChecklistAction::Memory => {
-                let kinds: [MemoryChoice; 6] = [
+                let kinds: [MemoryChoice; 7] = [
+                    MemoryChoice::Oracle,
                     MemoryChoice::Sqlite,
                     MemoryChoice::Markdown,
                     MemoryChoice::Postgres,
@@ -2437,7 +2459,8 @@ async fn run_quickstart_cli(
                 ];
                 #[allow(clippy::no_effect_underscore_binding)]
                 let _exhaustive = |k: MemoryChoice| match k {
-                    MemoryChoice::Sqlite
+                    MemoryChoice::Oracle
+                    | MemoryChoice::Sqlite
                     | MemoryChoice::Markdown
                     | MemoryChoice::Postgres
                     | MemoryChoice::Qdrant
@@ -12641,6 +12664,24 @@ Add pricing to the active provider profile or supply a catalog entry."
         },
 
         Commands::Estop { .. } => handle_estop_command(),
+
+        Commands::SetupOracle { storage } => {
+            oracle_cli::handle_setup_oracle(&config, storage.as_deref()).await
+        }
+
+        Commands::OracleInspect {
+            table,
+            search,
+            storage,
+        } => {
+            oracle_cli::handle_oracle_inspect(
+                &config,
+                storage.as_deref(),
+                &table,
+                search.as_deref(),
+            )
+            .await
+        }
 
         Commands::Cron { cron_command } => cron::handle_command(cron_command, &config),
 

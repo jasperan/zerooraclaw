@@ -15,7 +15,7 @@ fn write_config(config_dir: &Path, state_file: &Path, enabled: bool) {
 }
 
 fn run_estop(config_dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+    Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
         .env("RUST_LOG", "off")
         .env_remove("ZEROCLAW_CONFIG_DIR")
         .env_remove("ZEROCLAW_DATA_DIR")

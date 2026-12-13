@@ -24,7 +24,7 @@ fn status_reports_the_runtime_agents_backend_and_configured_auto_save() {
             format!("schema_version = 4\nlocale = 'en'\n{settings}\n"),
         )
         .unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+        let output = Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
             .arg("--config-dir")
             .arg(dir.path())
             .arg("status")

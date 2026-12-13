@@ -1393,7 +1393,7 @@ jobs:
       - name: Run root CLI plugin tests
         if: steps.changed.outputs.run == 'true' && matrix.suite == 'runtime'
         run: |
-          cargo test --locked --features plugins-wasm-cranelift --bin zeroclaw
+          cargo test --locked --features plugins-wasm-cranelift --bin zerooraclaw
           cargo test --locked --features plugins-wasm-cranelift --test component -- plugin_info_cli plugin_update_cli
       # Plugin artifact smoke. The harness takes any `zeroclaw` binary, so the
       # release workflows can point it at a packaged archive; running it here
@@ -1409,10 +1409,10 @@ jobs:
       - name: Run plugin artifact smoke
         if: steps.changed.outputs.run == 'true' && matrix.suite == 'smoke'
         run: |
-          cargo build --locked --features plugins-wasm-cranelift --bin zeroclaw
+          cargo build --locked --features plugins-wasm-cranelift --bin zerooraclaw
           bash scripts/ci/build_plugin_smoke_packages.sh "$RUNNER_TEMP/plugin-smoke-packages"
           bash scripts/ci/plugin_artifact_smoke.sh \
-            --binary target/debug/zeroclaw \
+            --binary target/debug/zerooraclaw \
             --expect host \
             --packages "$RUNNER_TEMP/plugin-smoke-packages" \
             --label "debug build / x86_64-unknown-linux-gnu"
@@ -1425,7 +1425,7 @@ jobs:
         run: |
           inverted=0
           GITHUB_STEP_SUMMARY="" bash scripts/ci/plugin_artifact_smoke.sh \
-            --binary target/debug/zeroclaw --expect no-host || inverted=$?
+            --binary target/debug/zerooraclaw --expect no-host || inverted=$?
           if [ "$inverted" -ne 1 ]; then
             echo "::error::Expected the host-free expectation to fail with status 1, got $inverted."
             exit 1
@@ -1810,8 +1810,8 @@ jobs:
         run: cargo nextest run --locked -p zeroclaw --no-default-features --features "${{ steps.features.outputs.list }}" --lib --bins --test component --test integration --test system --test architecture
       - name: Artifact ratchet (CLI-only build)
         run: |
-          cargo build --locked -p zeroclaw --bin zeroclaw --no-default-features --features "${{ steps.features.outputs.list }}"
-          bash scripts/ci/cli_only_ratchet.sh run x86_64-unknown-linux-gnu target/debug/zeroclaw
+          cargo build --locked -p zeroclaw --bin zerooraclaw --no-default-features --features "${{ steps.features.outputs.list }}"
+          bash scripts/ci/cli_only_ratchet.sh run x86_64-unknown-linux-gnu target/debug/zerooraclaw
 
   memory-postgres-test:
     name: Test (PostgreSQL Memory)

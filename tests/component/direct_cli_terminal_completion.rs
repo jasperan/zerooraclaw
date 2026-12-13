@@ -98,7 +98,7 @@ runtime_profile = "default"
     let session_file = config_dir.path().join("session.json");
     let image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
     let image_marker = format!("[IMAGE:{image}]");
-    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
         .env("RUST_LOG", "off")
         .current_dir(config_dir.path())
         .arg("--config-dir")
@@ -245,7 +245,7 @@ runtime_profile = "default"
 
     let config_dir_arg = config_dir.path().to_path_buf();
     let output = std::thread::spawn(move || {
-        Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+        Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
             .env("RUST_LOG", "off")
             .args([
                 "--config-dir",
@@ -331,7 +331,7 @@ runtime_profile = "default"
 
     let config_dir_arg = config_dir.path().to_path_buf();
     let output = std::thread::spawn(move || {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
             .env("RUST_LOG", "off")
             .args([
                 "--config-dir",

@@ -1,5 +1,6 @@
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum MemoryBackendKind {
+    Oracle,
     Sqlite,
     Lucid,
     Postgres,
@@ -19,9 +20,18 @@ pub struct MemoryBackendProfile {
     pub optional_dependency: bool,
 }
 
+const ORACLE_PROFILE: MemoryBackendProfile = MemoryBackendProfile {
+    key: "oracle",
+    label: "Oracle AI Database (recommended) — AI Vector Search with in-database ONNX embeddings via [storage.oracle.<alias>]",
+    auto_save_default: true,
+    uses_sqlite_hygiene: false,
+    sqlite_based: false,
+    optional_dependency: false,
+};
+
 const SQLITE_PROFILE: MemoryBackendProfile = MemoryBackendProfile {
     key: "sqlite",
-    label: "SQLite with Vector Search (recommended) — fast, hybrid search, embeddings",
+    label: "SQLite with Vector Search — fast, local, hybrid search, embeddings",
     auto_save_default: true,
     uses_sqlite_hygiene: true,
     sqlite_based: true,
@@ -82,7 +92,8 @@ const CUSTOM_PROFILE: MemoryBackendProfile = MemoryBackendProfile {
     optional_dependency: false,
 };
 
-const SELECTABLE_MEMORY_BACKENDS: [MemoryBackendProfile; 5] = [
+const SELECTABLE_MEMORY_BACKENDS: [MemoryBackendProfile; 6] = [
+    ORACLE_PROFILE,
     SQLITE_PROFILE,
     LUCID_PROFILE,
     POSTGRES_PROFILE,
@@ -95,11 +106,12 @@ pub fn selectable_memory_backends() -> &'static [MemoryBackendProfile] {
 }
 
 pub fn default_memory_backend_key() -> &'static str {
-    SQLITE_PROFILE.key
+    ORACLE_PROFILE.key
 }
 
 pub fn classify_memory_backend(backend: &str) -> MemoryBackendKind {
     match backend {
+        "oracle" => MemoryBackendKind::Oracle,
         "sqlite" => MemoryBackendKind::Sqlite,
         "lucid" => MemoryBackendKind::Lucid,
         "postgres" => MemoryBackendKind::Postgres,
@@ -112,6 +124,7 @@ pub fn classify_memory_backend(backend: &str) -> MemoryBackendKind {
 
 pub fn memory_backend_profile(backend: &str) -> MemoryBackendProfile {
     match classify_memory_backend(backend) {
+        MemoryBackendKind::Oracle => ORACLE_PROFILE,
         MemoryBackendKind::Sqlite => SQLITE_PROFILE,
         MemoryBackendKind::Lucid => LUCID_PROFILE,
         MemoryBackendKind::Postgres => POSTGRES_PROFILE,
@@ -128,6 +141,7 @@ mod tests {
 
     #[test]
     fn classify_known_backends() {
+        assert_eq!(classify_memory_backend("oracle"), MemoryBackendKind::Oracle);
         assert_eq!(classify_memory_backend("sqlite"), MemoryBackendKind::Sqlite);
         assert_eq!(classify_memory_backend("lucid"), MemoryBackendKind::Lucid);
         assert_eq!(
@@ -149,12 +163,13 @@ mod tests {
     #[test]
     fn selectable_backends_are_ordered_for_onboarding() {
         let backends = selectable_memory_backends();
-        assert_eq!(backends.len(), 5);
-        assert_eq!(backends[0].key, "sqlite");
-        assert_eq!(backends[1].key, "lucid");
-        assert_eq!(backends[2].key, "postgres");
-        assert_eq!(backends[3].key, "markdown");
-        assert_eq!(backends[4].key, "none");
+        assert_eq!(backends.len(), 6);
+        assert_eq!(backends[0].key, "oracle");
+        assert_eq!(backends[1].key, "sqlite");
+        assert_eq!(backends[2].key, "lucid");
+        assert_eq!(backends[3].key, "postgres");
+        assert_eq!(backends[4].key, "markdown");
+        assert_eq!(backends[5].key, "none");
     }
 
     #[test]
@@ -162,6 +177,16 @@ mod tests {
         let profile = memory_backend_profile("postgres");
         assert!(!profile.sqlite_based);
         assert!(profile.optional_dependency);
+        assert!(!profile.uses_sqlite_hygiene);
+        assert!(profile.auto_save_default);
+    }
+
+    #[test]
+    fn oracle_profile_is_a_required_non_sqlite_backend() {
+        let profile = memory_backend_profile("oracle");
+        assert_eq!(profile.key, "oracle");
+        assert!(!profile.sqlite_based);
+        assert!(!profile.optional_dependency);
         assert!(!profile.uses_sqlite_hygiene);
         assert!(profile.auto_save_default);
     }
@@ -197,7 +222,9 @@ mod tests {
 
     #[test]
     fn each_known_backend_profile_carries_a_matching_key() {
-        for name in ["sqlite", "lucid", "postgres", "qdrant", "markdown", "none"] {
+        for name in [
+            "oracle", "sqlite", "lucid", "postgres", "qdrant", "markdown", "none",
+        ] {
             assert_eq!(
                 memory_backend_profile(name).key,
                 name,
@@ -207,8 +234,8 @@ mod tests {
     }
 
     #[test]
-    fn default_backend_key_is_sqlite_and_listed_first() {
-        assert_eq!(default_memory_backend_key(), "sqlite");
+    fn default_backend_key_is_oracle_and_listed_first() {
+        assert_eq!(default_memory_backend_key(), "oracle");
         assert_eq!(
             selectable_memory_backends()[0].key,
             default_memory_backend_key()

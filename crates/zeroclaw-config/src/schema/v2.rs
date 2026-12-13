@@ -2674,10 +2674,15 @@ fn fold_v2_storage_subsystems(passthrough: &mut toml::Table) {
         None => None,
     };
 
+    // zerooraclaw V2 configs carried the Oracle connection in a top-level
+    // `[oracle]` section; V3 keeps it alias-keyed with the other backends.
+    let legacy_oracle = passthrough.remove("oracle");
+
     if memory_qdrant.is_none()
         && memory_postgres.is_none()
         && memory_sqlite_timeout.is_none()
         && storage_provider.is_none()
+        && legacy_oracle.is_none()
     {
         return;
     }
@@ -2705,6 +2710,23 @@ fn fold_v2_storage_subsystems(passthrough: &mut toml::Table) {
             INFO,
             ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note),
             "memory.sqlite_open_timeout_secs → [storage.sqlite.default].open_timeout_secs"
+        );
+    }
+    if let Some(toml::Value::Table(mut oracle_data)) = legacy_oracle {
+        // The V2 shape stored an empty string for "no password"; V3 models it
+        // as an absent secret.
+        if oracle_data
+            .get("password")
+            .and_then(toml::Value::as_str)
+            .is_some_and(str::is_empty)
+        {
+            oracle_data.remove("password");
+        }
+        merge_storage_default(storage_table, "oracle", oracle_data);
+        ::zeroclaw_log::record!(
+            INFO,
+            ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note),
+            "[oracle] promoted to [storage.oracle.default]"
         );
     }
     if let Some(toml::Value::Table(postgres_vector_data)) = memory_postgres {

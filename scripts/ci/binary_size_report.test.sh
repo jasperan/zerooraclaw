@@ -529,7 +529,7 @@ for item in report["measurements"]:
     size = sizes[item["id"]]
     assert item["bytes"] == size, item
     assert item["sha256"] == zeros_digest(size), item
-    assert item["path"] == f"{item['id']}/release/zeroclaw", item
+    assert item["path"] == f"{item['id']}/release/zerooraclaw", item
     assert (target_dir / item["path"]).stat().st_size == size, item
     assert item["package"] == "zeroclaw", item
     assert item["target_triple"] == context["target"], item
@@ -793,7 +793,7 @@ report["measurements"].append({
     "package": "zeroclaw-channels",
     "resolved_inputs": {"mode": "no-default-features", "no_default_features": True, "features": [], "selection": None},
     "target_triple": report["context"]["target"],
-    "path": "channels-minimal/release/zeroclaw",
+    "path": "channels-minimal/release/zerooraclaw",
     "bytes": 1,
     "sha256": "0" * 64,
 })
@@ -812,7 +812,7 @@ expect_invalid duplicate-measurements 'report["measurements"].insert(0, dict(rep
 expect_invalid uppercase-digest \
     'report["measurements"][0]["sha256"] = report["measurements"][0]["sha256"].upper()' \
     'before report.measurements[0].sha256: malformed digest'
-expect_invalid wrong-path 'report["measurements"][0]["path"] = "foundation/release/zeroclaw"' \
+expect_invalid wrong-path 'report["measurements"][0]["path"] = "foundation/release/zerooraclaw"' \
     'before report.measurements[0].path: does not match the policy profile, target, and zeroclaw binary'
 expect_invalid unused-selection 'report["context"]["resolved_selections"]["extra"] = ["synthetic-feature"]' \
     'selection(s) not used by any measured policy profile: extra'
@@ -857,7 +857,7 @@ FAKE_CARGO_FAIL_PROFILE=agent-runtime expect_failure build-failure \
 [[ ! -e "$test_root/build-failure.json" ]] || fail "a failed build wrote a report"
 configured_dir="$test_root/target-configured/foundation"
 CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu expect_failure configured-build-target \
-    "cargo built zeroclaw at ${configured_dir}/x86_64-unknown-linux-gnu/release/zeroclaw, expected ${configured_dir}/release/zeroclaw" \
+    "cargo built zeroclaw at ${configured_dir}/x86_64-unknown-linux-gnu/release/zerooraclaw, expected ${configured_dir}/release/zerooraclaw" \
     run_measure "$test_root/configured.json" "$test_root/target-configured" --profile foundation
 [[ ! -e "$test_root/configured.json" ]] || fail "a binary at an unexpected path was measured"
 
@@ -939,7 +939,7 @@ assert report["context"]["target"] == "armv7-unknown-linux-gnueabihf", report["c
 assert report["context"]["resolved_selections"] == {"dist": ["agent-runtime"]}, report["context"]
 [item] = report["measurements"]
 assert item["resolved_inputs"]["features"] == ["agent-runtime"], item
-assert item["path"] == "standard-distribution/release/zeroclaw", item
+assert item["path"] == "standard-distribution/release/zerooraclaw", item
 PY
 assert_line "$test_root/arm-host.log" \
     'run --locked --quiet -p xtask --bin generate -- features --selection dist --target armv7-unknown-linux-gnueabihf'
@@ -961,12 +961,12 @@ import sys
 host = sys.argv[2]
 assert row["comparable"] is False
 assert row["changed_inputs"] == {
-    "path": {"before": "foundation/release/zeroclaw", "after": f"foundation/{host}/release/zeroclaw"}
+    "path": {"before": "foundation/release/zerooraclaw", "after": f"foundation/{host}/release/zerooraclaw"}
 }, row["changed_inputs"]
 assert row["delta_bytes"] is None and row["delta_percent"] is None
 PY
 assert_contains "$test_root/host-target-delta.out" \
-    "not comparable: path foundation/release/zeroclaw -> foundation/${host}/release/zeroclaw"
+    "not comparable: path foundation/release/zerooraclaw -> foundation/${host}/release/zerooraclaw"
 
 # The source identity is re-checked after the builds, and in-repo target directories must be ignored.
 source_repo="$test_root/source-repo"

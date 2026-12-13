@@ -385,7 +385,8 @@ fn runtime_picker_options(snapshot: Option<&QuickstartStateResult>) -> Vec<Picke
 }
 
 fn memory_options() -> Vec<PickerOption> {
-    let variants: [MemoryKind; 6] = [
+    let variants: [MemoryKind; 7] = [
+        MemoryKind::Oracle,
         MemoryKind::Sqlite,
         MemoryKind::Markdown,
         MemoryKind::Postgres,
@@ -397,7 +398,8 @@ fn memory_options() -> Vec<PickerOption> {
     // `MemoryBackendKind` triggers a non-exhaustive-match warning
     // here and forces the array above to grow alongside the schema.
     let _exhaustive = |k: MemoryKind| match k {
-        MemoryKind::Sqlite
+        MemoryKind::Oracle
+        | MemoryKind::Sqlite
         | MemoryKind::Markdown
         | MemoryKind::Postgres
         | MemoryKind::Qdrant

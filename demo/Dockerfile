@@ -41,10 +41,10 @@ RUN --mount=type=cache,id=zeroclaw-cargo-registry,target=/usr/local/cargo/regist
         --example esp32_sim \
         --features "hardware dev-sim" \
     && cargo build \
-        --bin zeroclaw \
+        --bin zerooraclaw \
         --no-default-features \
         --features "agent-runtime hardware dev-sim" \
-    && cp /build/target/debug/zeroclaw /tmp/zeroclaw \
+    && cp /build/target/debug/zerooraclaw /tmp/zeroclaw \
     && cp /build/target/debug/examples/esp32_sim /tmp/esp32_sim
 
 # ─── Stage 2: runtime ──────────────────────────────────────────────────────

@@ -105,7 +105,7 @@ async fn acp_stdio_identical_guard_suppression_shows_the_notice_once_and_ends_th
     let dir = tempfile::tempdir().expect("tempdir");
     write_config(dir.path(), &server.uri());
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
         .arg("acp")
         .env("ZEROCLAW_CONFIG_DIR", dir.path())
         .env("RUST_LOG", "off")

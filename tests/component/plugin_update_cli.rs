@@ -199,7 +199,7 @@ fn run_plugin(config_dir: &Path, args: &[&str]) -> Output {
     let config_dir = config_dir.to_path_buf();
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
     std::thread::spawn(move || {
-        Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+        Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
             .env("ZEROCLAW_CONFIG_DIR", &config_dir)
             .env("RUST_LOG", "off")
             .arg("plugin")
@@ -680,7 +680,7 @@ fn all_points_at_a_displaced_package_instead_of_putting_it_back() {
     // note built from anything but the loaded configuration names another
     // directory.
     let home = tempfile::tempdir().expect("empty home");
-    let list = Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+    let list = Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
         .env_remove("ZEROCLAW_CONFIG_DIR")
         .env_remove("ZEROCLAW_WORKSPACE")
         .env("ZEROCLAW_DATA_DIR", config_dir.path())

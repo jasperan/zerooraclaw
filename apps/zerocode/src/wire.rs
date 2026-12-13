@@ -177,6 +177,7 @@ pub enum MemoryBackendKind {
     Qdrant,
     Markdown,
     Lucid,
+    Oracle,
 }
 
 // ── Config explorer wire shapes ────────────────────────────────

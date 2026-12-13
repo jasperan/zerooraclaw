@@ -389,7 +389,7 @@ fn plugins_dir_of(config_dir: &Path) -> PathBuf {
 /// Run the real `zeroclaw` binary against an isolated config directory, as the
 /// component CLI tests do.
 fn run_zeroclaw(config_dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+    Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
         .env("ZEROCLAW_CONFIG_DIR", config_dir)
         .env("RUST_LOG", "off")
         .env("LANG", "en_US.UTF-8")
@@ -484,7 +484,7 @@ fn undeclared_hosts_command<'a>(stdout: &'a str, key: &str) -> Option<&'a str> {
 /// `EDITOR=false` is an editor that exits without saving.
 #[cfg(unix)]
 fn run_as_pasted(command: &str) -> Output {
-    let binary_dir = Path::new(env!("CARGO_BIN_EXE_zeroclaw"))
+    let binary_dir = Path::new(env!("CARGO_BIN_EXE_zerooraclaw"))
         .parent()
         .expect("the binary's directory");
     let path = std::env::join_paths(std::iter::once(binary_dir.to_path_buf()).chain(

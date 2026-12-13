@@ -181,7 +181,7 @@ RUN --mount=type=cache,id=zeroclaw-cargo-registry,target=/usr/local/cargo/regist
     else \
       cargo build --release --locked -p zeroclaw -p zerocode; \
     fi && \
-    cp target/release/zeroclaw /app/zeroclaw && \
+    cp target/release/zerooraclaw /app/zeroclaw && \
     cp target/release/zerocode /app/zerocode && \
     strip /app/zeroclaw /app/zerocode
 RUN for b in zeroclaw zerocode; do \

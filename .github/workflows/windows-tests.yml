@@ -251,7 +251,7 @@ jobs:
             plugin_gateway_status=${PIPESTATUS[0]}
             cargo nextest run --locked --no-fail-fast \
               --features plugins-wasm-cranelift \
-              --bin zeroclaw \
+              --bin zerooraclaw \
               plugin_registry:: plugins:: egress \
               tests::a_batch_leaves_a_package_displaced \
               tests::a_legacy_row_refusal \

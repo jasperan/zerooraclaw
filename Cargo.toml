@@ -23,6 +23,7 @@ members = [
   "crates/zeroclaw-commands",
   "crates/zeroclaw-providers",
   "crates/zeroclaw-memory",
+  "crates/zeroclaw-oracle",
   "crates/zeroclaw-channels",
   "crates/zeroclaw-tools",
   "crates/zeroclaw-sop-graph",
@@ -84,6 +85,7 @@ zeroclaw-spawn = { path = "crates/zeroclaw-spawn", version = "0.9.1" }
 zeroclaw-commands = { path = "crates/zeroclaw-commands", version = "0.9.1" }
 zeroclaw-providers = { path = "crates/zeroclaw-providers", version = "0.9.1" }
 zeroclaw-memory = { path = "crates/zeroclaw-memory", version = "0.9.1" }
+zeroclaw-oracle = { path = "crates/zeroclaw-oracle", version = "0.9.1" }
 zeroclaw-channels = { path = "crates/zeroclaw-channels", version = "0.9.1", default-features = false }
 zeroclaw-tools = { path = "crates/zeroclaw-tools", version = "0.9.1" }
 zeroclaw-sop-graph = { path = "crates/zeroclaw-sop-graph", version = "0.9.1", default-features = false }
@@ -104,12 +106,12 @@ zeroize = "1.8"
 name = "zeroclaw"
 # Workspace crates are publish = false during microkernel transition.
 publish = true
-default-run = "zeroclaw"
+default-run = "zerooraclaw"
 version.workspace = true
 edition.workspace = true
-authors = ["theonlyhennygod"]
+authors = ["jasperan", "theonlyhennygod"]
 license.workspace = true
-description = "Zero overhead. Zero compromise. 100% Rust. The fastest, smallest AI assistant."
+description = "Oracle AI Database-powered AI assistant. Zero overhead. Zero compromise. 100% Rust."
 repository.workspace = true
 homepage.workspace = true
 documentation = "https://docs.zeroclaw.com"
@@ -129,7 +131,7 @@ include = [
 ]
 
 [[bin]]
-name = "zeroclaw"
+name = "zerooraclaw"
 path = "src/main.rs"
 
 [[bin]]
@@ -154,6 +156,7 @@ zeroclaw-config = { workspace = true, features = ["clap"] }
 zeroclaw-log.workspace = true
 zeroclaw-providers.workspace = true
 zeroclaw-memory.workspace = true
+zeroclaw-oracle.workspace = true
 zeroclaw-channels = { workspace = true, optional = true }
 zeroclaw-tools = { workspace = true, optional = true }
 zeroclaw-runtime = { workspace = true, optional = true }

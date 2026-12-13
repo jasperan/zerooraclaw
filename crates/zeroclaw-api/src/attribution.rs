@@ -382,6 +382,7 @@ pub enum MemoryKind {
     Qdrant,
     Postgres,
     Lucid,
+    Oracle,
     None,
     Plugin,
 }

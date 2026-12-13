@@ -28,7 +28,7 @@ enabled = true
     )
     .unwrap();
 
-    let output = Command::new(env!("CARGO_BIN_EXE_zeroclaw"))
+    let output = Command::new(env!("CARGO_BIN_EXE_zerooraclaw"))
         .env("ZEROCLAW_CONFIG_DIR", dir.path())
         .env_remove("RUST_LOG")
         .args([

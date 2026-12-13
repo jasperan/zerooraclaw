@@ -5787,6 +5787,19 @@ impl Config {
                 .get(alias)
                 .map(ActiveStorage::Lucid)
                 .unwrap_or(ActiveStorage::None),
+            // Oracle is the headline backend of this fork: an unconfigured
+            // `default` alias still resolves to the built-in local
+            // connection rather than to no storage at all.
+            "oracle" => self.storage.oracle.get(alias).map_or_else(
+                || {
+                    if alias == "default" {
+                        ActiveStorage::Oracle(&DEFAULT_ORACLE_STORAGE)
+                    } else {
+                        ActiveStorage::None
+                    }
+                },
+                ActiveStorage::Oracle,
+            ),
             _ => ActiveStorage::None,
         }
     }
@@ -5810,6 +5823,8 @@ pub enum ActiveStorage<'a> {
     Markdown(&'a MarkdownStorageConfig),
     /// Lucid CLI sync instance.
     Lucid(&'a LucidStorageConfig),
+    /// Oracle AI Database instance.
+    Oracle(&'a OracleStorageConfig),
 }
 
 impl ActiveStorage<'_> {
@@ -5823,6 +5838,7 @@ impl ActiveStorage<'_> {
             ActiveStorage::Qdrant(_) => "qdrant",
             ActiveStorage::Markdown(_) => "markdown",
             ActiveStorage::Lucid(_) => "lucid",
+            ActiveStorage::Oracle(_) => "oracle",
         }
     }
 }
@@ -13364,6 +13380,10 @@ pub struct StorageConfig {
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     #[nested]
     pub lucid: HashMap<String, LucidStorageConfig>,
+    /// Oracle AI Database instances (`[storage.oracle.<alias>]`).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    #[nested]
+    pub oracle: HashMap<String, OracleStorageConfig>,
 }
 
 /// SQLite storage backend (`[storage.sqlite.<alias>]`).
@@ -13490,6 +13510,73 @@ pub struct LucidStorageConfig {
     /// startup continues after the warning, is likewise treated as unset.
     pub store_timeout_ms: Option<u64>,
 }
+
+/// Oracle AI Database backend (`[storage.oracle.<alias>]`).
+///
+/// Memory lives in Oracle tables with in-database ONNX embeddings
+/// (`VECTOR_EMBEDDING`) and AI Vector Search (`VECTOR_DISTANCE`). Two
+/// connection modes: `freepdb` (`host:port/service`, e.g. the Oracle AI
+/// Database Free container) and `adb` (Autonomous Database via `dsn`, with
+/// optional wallet). Select it with `memory.backend = "oracle"` (alias
+/// `default`) or `memory.backend = "oracle.<alias>"`.
+///
+/// `ZEROORACLAW_ORACLE_*` environment variables (for example
+/// `ZEROORACLAW_ORACLE_PASSWORD`) override these values at connect time.
+#[derive(Debug, Clone, Serialize, Deserialize, Configurable)]
+#[cfg_attr(feature = "schema-export", derive(schemars::JsonSchema))]
+#[prefix = "storage_oracle"]
+#[serde(default)]
+pub struct OracleStorageConfig {
+    /// Connection mode: `"freepdb"` (host/port/service) or `"adb"` (Autonomous Database DSN).
+    pub mode: String,
+    /// Database host (freepdb mode).
+    pub host: String,
+    /// Database listener port (freepdb mode).
+    pub port: u16,
+    /// Service name (freepdb mode).
+    pub service: String,
+    /// Database user that owns the `ZERO_*` tables.
+    pub user: String,
+    /// Database password. Prefer `ZEROORACLAW_ORACLE_PASSWORD` or the encrypted secret store.
+    #[secret]
+    #[credential_class = "encrypted_secret"]
+    #[cfg_attr(feature = "schema-export", schemars(extend("x-secret" = true)))]
+    pub password: Option<String>,
+    /// In-database ONNX embedding model used by `VECTOR_EMBEDDING()`.
+    pub onnx_model: String,
+    /// Agent alias attributed to memory rows written without an explicit agent.
+    pub agent_id: String,
+    /// Full connect descriptor / DSN (adb mode, wallet-less TLS or mTLS).
+    pub dsn: Option<String>,
+    /// Wallet directory for ADB mTLS (added as `wallet_location` to Easy Connect DSNs).
+    pub wallet_path: Option<String>,
+    /// Upper bound on connections this install opens per alias.
+    pub max_connections: u32,
+}
+
+impl Default for OracleStorageConfig {
+    fn default() -> Self {
+        Self {
+            mode: "freepdb".into(),
+            host: "localhost".into(),
+            port: 1521,
+            service: "FREEPDB1".into(),
+            user: "zerooraclaw".into(),
+            password: None,
+            onnx_model: "ALL_MINILM_L12_V2".into(),
+            agent_id: "default".into(),
+            dsn: None,
+            wallet_path: None,
+            max_connections: 4,
+        }
+    }
+}
+
+/// Built-in Oracle connection used when `memory.backend = "oracle"` names no
+/// configured `[storage.oracle.<alias>]` entry, so a fresh install reaches a
+/// local Oracle AI Database Free container with only an env password.
+static DEFAULT_ORACLE_STORAGE: std::sync::LazyLock<OracleStorageConfig> =
+    std::sync::LazyLock::new(OracleStorageConfig::default);
 
 fn default_storage_schema() -> String {
     "public".into()
@@ -30186,6 +30273,53 @@ impl HasPropKind for serde_json::Value {
 
 #[cfg(test)]
 mod tests {
+    #[::core::prelude::v1::test]
+    fn oracle_backend_resolves_configured_alias_and_builtin_default() {
+        let mut config = Config::default();
+        config.memory.backend = "oracle".into();
+        match config.resolve_active_storage() {
+            ActiveStorage::Oracle(oracle) => assert_eq!(oracle.service, "FREEPDB1"),
+            other => panic!("expected builtin Oracle storage, got {}", other.kind()),
+        }
+
+        config.storage.oracle.insert(
+            "prod".into(),
+            OracleStorageConfig {
+                host: "db.example".into(),
+                ..OracleStorageConfig::default()
+            },
+        );
+        config.memory.backend = "oracle.prod".into();
+        match config.resolve_active_storage() {
+            ActiveStorage::Oracle(oracle) => assert_eq!(oracle.host, "db.example"),
+            other => panic!("expected configured Oracle storage, got {}", other.kind()),
+        }
+
+        config.memory.backend = "oracle.missing".into();
+        assert!(matches!(
+            config.resolve_active_storage(),
+            ActiveStorage::None
+        ));
+    }
+
+    #[::core::prelude::v1::test]
+    fn oracle_password_is_masked_like_other_secrets() {
+        use crate::traits::MaskSecrets;
+        let mut config = Config::default();
+        config.storage.oracle.insert(
+            "default".into(),
+            OracleStorageConfig {
+                password: Some("oracle-test-secret".into()),
+                ..OracleStorageConfig::default()
+            },
+        );
+        config.mask_secrets();
+        assert_eq!(
+            config.storage.oracle["default"].password.as_deref(),
+            Some(crate::traits::MASKED_SECRET)
+        );
+    }
+
     #[::core::prelude::v1::test]
     fn config_application_semantic_changed_paths_detects_unmasked_credentials() {
         let mut previous = Config::default();

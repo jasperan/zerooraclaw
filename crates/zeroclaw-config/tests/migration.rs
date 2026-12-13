@@ -658,6 +658,38 @@ api_key = "qd-key"
 }
 
 #[test]
+fn t9_legacy_oracle_section_promoted_to_storage() {
+    let raw = r#"
+default_provider = "openai"
+default_model = "gpt-4o-mini"
+
+[oracle]
+mode = "freepdb"
+host = "db.example"
+port = 1522
+service = "FREEPDB1"
+user = "zerooraclaw"
+password = ""
+onnx_model = "ALL_MINILM_L12_V2"
+agent_id = "agent-a"
+"#;
+    let cfg = migrate_to_current(raw).expect("legacy [oracle] migrates");
+    let oracle = cfg
+        .storage
+        .oracle
+        .get("default")
+        .expect("[oracle] promoted to [storage.oracle.default]");
+    assert_eq!(oracle.host, "db.example");
+    assert_eq!(oracle.port, 1522);
+    assert_eq!(oracle.user, "zerooraclaw");
+    assert_eq!(oracle.agent_id, "agent-a");
+    assert!(
+        oracle.password.is_none(),
+        "an empty legacy password must not be carried into V3"
+    );
+}
+
+#[test]
 fn t9_memory_postgres_vector_fields_promoted() {
     let v3 = migrate_v2(
         r#"

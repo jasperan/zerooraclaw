@@ -222,7 +222,7 @@ RUN --mount=type=cache,id=zeroclaw-cargo-registry,target=/usr/local/cargo/regist
     else \
       cargo build --release --locked --target "$RUST_TARGET" -p zeroclaw -p zerocode; \
     fi && \
-    cp target/"$RUST_TARGET"/release/zeroclaw /app/zeroclaw && \
+    cp target/"$RUST_TARGET"/release/zerooraclaw /app/zeroclaw && \
     cp target/"$RUST_TARGET"/release/zerocode /app/zerocode && \
     "$STRIP" /app/zeroclaw /app/zerocode
 RUN for b in zeroclaw zerocode; do \

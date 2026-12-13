@@ -109,6 +109,32 @@ fn build_postgres_memory(_storage: &PostgresStorageConfig) -> anyhow::Result<Box
     )
 }
 
+/// Open the Oracle AI Database memory store for `storage`.
+///
+/// `ZEROORACLAW_ORACLE_*` environment variables override the configured
+/// values (resolved here, never written back to the process environment),
+/// and the `ZERO_*` schema is created or upgraded idempotently.
+pub fn build_oracle_memory(
+    alias: &str,
+    storage: &zeroclaw_config::schema::OracleStorageConfig,
+) -> anyhow::Result<zeroclaw_oracle::OracleMemory> {
+    let manager = zeroclaw_oracle::OracleConnectionManager::connect(storage)
+        .context("failed to connect to the Oracle AI Database memory backend")?;
+    {
+        let conn = manager.conn();
+        let guard = conn
+            .lock()
+            .map_err(|_| anyhow::Error::msg("Oracle connection mutex poisoned"))?;
+        zeroclaw_oracle::schema::init_schema(&guard, manager.agent_id())?;
+    }
+    Ok(zeroclaw_oracle::OracleMemory::with_alias(
+        alias,
+        manager.conn(),
+        manager.agent_id(),
+        manager.onnx_model(),
+    ))
+}
+
 /// Wrap the backend in the `AuditedMemory` decorator when
 /// `[memory] audit_enabled = true`; pass it through untouched otherwise
 /// (the default), so the flag-off path is byte-identical to an unwrapped
@@ -163,6 +189,12 @@ where
                 policy,
                 workspace_dir,
                 audit_enabled,
+            )
+        }
+        MemoryBackendKind::Oracle => {
+            anyhow::bail!(
+                "oracle backend requires storage config; \
+                 call create_memory_with_storage_and_routes instead of create_memory_with_builders"
             )
         }
         MemoryBackendKind::Postgres => {
@@ -741,6 +773,34 @@ fn build_memory_with_storage(
         );
     }
 
+    if matches!(backend_kind, MemoryBackendKind::Oracle) {
+        let alias = config
+            .backend
+            .trim()
+            .split_once('.')
+            .map_or("default", |(_, alias)| alias);
+        // Bare `memory.backend = "oracle"` without a full Config (no resolved
+        // storage) still reaches the built-in local Oracle connection.
+        let builtin;
+        let oracle_cfg = match active_storage {
+            ActiveStorage::Oracle(o) => o,
+            ActiveStorage::None if alias == "default" => {
+                builtin = zeroclaw_config::schema::OracleStorageConfig::default();
+                &builtin
+            }
+            _ => anyhow::bail!(
+                "memory backend 'oracle' requires a `[storage.oracle.<alias>]` entry \
+                 referenced by `memory.backend = \"oracle.<alias>\"`"
+            ),
+        };
+        return wrap_scanned_and_audit(
+            build_oracle_memory(alias, oracle_cfg)?,
+            &config.policy,
+            workspace_dir,
+            config.audit_enabled,
+        );
+    }
+
     if matches!(backend_kind, MemoryBackendKind::Postgres) {
         let pg_cfg = match active_storage {
             ActiveStorage::Postgres(p) => p,
@@ -928,7 +988,7 @@ pub fn create_memory_for_migration(config: &Config) -> anyhow::Result<Box<dyn Me
     let backend = backend_kind_from_dotted(&config.memory.backend);
     if matches!(classify_memory_backend(&backend), MemoryBackendKind::None) {
         anyhow::bail!(
-            "memory backend 'none' disables persistence; choose sqlite, lucid, or markdown before migration"
+            "memory backend 'none' disables persistence; choose oracle, sqlite, lucid, or markdown before migration"
         );
     }
 
@@ -1006,9 +1066,11 @@ impl AgentMemorySource {
         match backend {
             Backend::Markdown => Self::WorkspaceMarkdown,
             Backend::None => Self::Disabled,
-            Backend::Sqlite | Backend::Postgres | Backend::Qdrant | Backend::Lucid => {
-                Self::InstallWide
-            }
+            Backend::Oracle
+            | Backend::Sqlite
+            | Backend::Postgres
+            | Backend::Qdrant
+            | Backend::Lucid => Self::InstallWide,
         }
     }
 }

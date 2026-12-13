@@ -1873,3 +1873,48 @@ cli-auth-usage-err-body-too-large = The usage response exceeded the size limit.
 cli-auth-usage-err-malformed = The usage response could not be parsed.
 cli-auth-usage-err-ambiguous = The usage response reported the same window more than once.
 cli-auth-usage-err-no-windows = The usage response contained no five-hour or weekly window.
+
+# ── zerooraclaw: Oracle AI Database commands ──
+cli-setup-oracle-about = Initialize the Oracle AI Database schema, check the ONNX model, seed prompts
+cli-setup-oracle-long-about =
+    Initialize the Oracle AI Database backend for ZeroOraClaw.
+
+    Creates (or upgrades) the ZERO_* tables, regular indexes and AI Vector Search indexes, checks that the in-database ONNX embedding model is loaded, and seeds system prompts from the agent workspace .md files (IDENTITY.md, SOUL.md, USER.md, AGENT.md, AGENTS.md).
+
+    Examples:
+      zerooraclaw setup-oracle
+      zerooraclaw setup-oracle --storage work
+cli-oracle-inspect-about = Inspect what the agent stored in Oracle AI Database
+cli-oracle-inspect-long-about =
+    Inspect the Oracle AI Database backend.
+
+    Shows row counts for all ZERO_* tables. With `memories`, lists the most recent memories, or runs a hybrid AI Vector Search when --search is given.
+
+    Examples:
+      zerooraclaw oracle-inspect
+      zerooraclaw oracle-inspect memories
+      zerooraclaw oracle-inspect memories --search 'user preferences'
+cli-oracle-setup-title = {"  "}ZeroOraClaw Oracle Setup
+cli-oracle-connecting = {"  "}Connecting to Oracle ({$mode} mode)...
+cli-oracle-connected = {"  "}Connected.
+cli-oracle-init-schema = {"  "}Initializing schema...
+cli-oracle-schema-ready = {"  "}Schema ready ({$tables} ZERO_* tables + indexes, schema v{$version}).
+cli-oracle-onnx-checking = {"  "}Checking ONNX embedding model '{$model}'...
+cli-oracle-onnx-ready = {"  "}ONNX model loaded and ready.
+cli-oracle-onnx-missing = {"  "}WARNING: ONNX model '{$model}' not found in USER_MINING_MODELS.
+cli-oracle-onnx-load-hint = {"  "}Load it with: EXEC DBMS_VECTOR.LOAD_ONNX_MODEL(...)
+cli-oracle-onnx-keyword-fallback = {"  "}Memories are still stored; recall uses keyword search until it is loaded.
+cli-oracle-onnx-check-failed = {"  "}WARNING: Could not verify ONNX model: {$error}
+cli-oracle-seeding = {"  "}Seeding prompts from workspace ({$path})...
+cli-oracle-seeded = {"  "}Seeded {$count} prompt(s) from workspace.
+cli-oracle-setup-done = {"  "}Setup complete!
+cli-oracle-agent-id = {"  "}Agent ID:  {$agent}
+cli-oracle-database = {"  "}Database:  {$target}
+cli-oracle-inspect-title = {"    "}ZeroOraClaw Oracle Inspector
+cli-oracle-default-agent = {"  "}Default agent: {$agent}
+cli-oracle-col-table = Table
+cli-oracle-col-rows = Rows
+cli-oracle-no-matches = {"  "}No matching memories for '{$query}'.
+cli-oracle-no-memories = {"  "}No memories stored yet.
+cli-oracle-top-matches = {"  "}Top memory matches for '{$query}':
+cli-oracle-recent = {"  "}Most recent memories:

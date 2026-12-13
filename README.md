@@ -1,212 +1,153 @@
-<p align="center">
-  <img src="docs/assets/zeroclaw-banner.png" alt="ZeroClaw" width="600" />
-</p>
+# ZeroOraClaw
 
-<h1 align="center">🦀 ZeroClaw — Personal AI Assistant</h1>
+Oracle AI Database-powered fork of ZeroClaw.
 
-<p align="center">
-  <strong>You own the agent. You own the data. You own the machine it runs on.</strong>
-</p>
+ZeroOraClaw keeps the current ZeroClaw runtime and puts Oracle AI Database underneath it. Agent memory lives in Oracle tables, vectors are computed **inside the database** by an ONNX model (`VECTOR_EMBEDDING`), and recall is ranked with **AI Vector Search** (`VECTOR_DISTANCE`). No embedding API calls, no local SQLite brain file: one Oracle schema holds memories, sessions, transcripts, agent state, configuration snapshots and system prompts.
 
-<p align="center">
-  <a href="https://github.com/zeroclaw-labs/zeroclaw/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/zeroclaw-labs/zeroclaw/ci.yml?branch=master&label=build" alt="Build Status" /></a>
-  <a href="https://github.com/zeroclaw-labs/zeroclaw/releases/latest"><img src="https://img.shields.io/github/v/release/zeroclaw-labs/zeroclaw?label=release" alt="Latest release" /></a>
-  <a href="LICENSE-APACHE"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache%202.0-blue.svg" alt="License" /></a>
-  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/rust-edition%202024-orange?logo=rust" alt="Rust Edition 2024" /></a>
-  <a href="https://github.com/zeroclaw-labs/zeroclaw/graphs/contributors"><img src="https://img.shields.io/github/contributors/zeroclaw-labs/zeroclaw?color=green" alt="Contributors" /></a>
-  <a href="https://www.zeroclaw.com/discord"><img src="https://img.shields.io/badge/Discord-join-5865F2?style=flat&logo=discord&logoColor=white" alt="Discord" /></a>
-</p>
+## Architecture at a Glance
 
-<p align="center">
-  <a href="https://www.zeroclaw.com">Website</a> ·
-  <a href="https://docs.zeroclaw.com/master/en/introduction.html">Docs</a> ·
-  <a href="docs/book/src/philosophy/index.md">Philosophy</a> ·
-  <a href="docs/book/src/getting-started/quickstart.md">Quick start</a> ·
-  <a href="docs/book/src/architecture/overview.md">Architecture</a> ·
-  <a href="https://www.zeroclaw.com/discord">Discord</a>
-</p>
+> **Full interactive presentation**: Open [`zerooraclaw-presentation.html`](zerooraclaw-presentation.html) in your browser for all 24 slides with animations and keyboard navigation.
 
----
+<table>
+<tr>
+<td align="center"><strong>Title</strong><br><img src="docs/slides/01-title.jpg" alt="ZeroOraClaw Title" width="400"/></td>
+<td align="center"><strong>By the Numbers</strong><br><img src="docs/slides/02-pitch.jpg" alt="The Pitch" width="400"/></td>
+</tr>
+<tr>
+<td align="center"><strong>Architecture Overview</strong><br><img src="docs/slides/04-architecture.jpg" alt="Architecture" width="400"/></td>
+<td align="center"><strong>18+ Channels</strong><br><img src="docs/slides/09-channels.jpg" alt="Channels" width="400"/></td>
+</tr>
+<tr>
+<td align="center"><strong>Defense in Depth</strong><br><img src="docs/slides/16-safety.jpg" alt="Safety" width="400"/></td>
+<td align="center"><strong>Core Traits</strong><br><img src="docs/slides/23-traits.jpg" alt="Core Traits" width="400"/></td>
+</tr>
+</table>
 
-ZeroClaw is an agent runtime — a single Rust binary you configure and run. It talks to LLM providers (Anthropic, OpenAI, Ollama, and ~20 others), reaches the world through 30+ channels (Discord, Telegram, Matrix, email, voice, webhooks, your own CLI), and acts through tools (shell, browser, HTTP, hardware, custom MCP servers). Everything runs on your machine, with your keys, in your workspace.
+## What Oracle AI Database does here
 
-Read the [Philosophy](docs/book/src/philosophy/index.md) for the four opinions that shape it.
+| Capability | How |
+|---|---|
+| Semantic memory | `ZERO_MEMORIES` rows embedded in-database with `VECTOR_EMBEDDING(ALL_MINILM_L12_V2 USING :text AS DATA)` |
+| Recall | Hybrid: AI Vector Search (`VECTOR_DISTANCE ... COSINE`, vector index with target accuracy 95) topped up with keyword matches |
+| Multi-agent memory | Rows carry the agent alias; upstream's per-agent scoping (`[agents.<alias>]`, `read_memory_from` grants) works unchanged |
+| Re-embedding | `zerooraclaw memory reindex` fills missing vectors with one `UPDATE ... VECTOR_EMBEDDING(...)` statement, entirely server-side |
+| Degradation | If the ONNX model is not loaded yet, memories are still stored and recall falls back to keyword search |
+| Sessions, state, prompts | `ZERO_SESSIONS`, `ZERO_TRANSCRIPTS`, `ZERO_STATE`, `ZERO_CONFIG`, `ZERO_PROMPTS`, `ZERO_DAILY_NOTES`, `ZERO_META` |
+| Deployment | Oracle AI Database Free (FreePDB) locally, or Autonomous Database (TLS or wallet mTLS) on OCI |
 
-Coming from Hermes Agent or OpenClaw? See how ZeroClaw compares: [vs Hermes Agent](https://www.zeroclaw.com/compare/hermes-agent) · [vs OpenClaw](https://www.zeroclaw.com/compare/openclaw).
+## What changed in this fork
 
-## Install
-
-### Unix (recommended)
-
-<!-- >>> generated:readme-unix-fast by `cargo generate installers` - do not edit <<< -->
-```sh
-curl -fsSL https://raw.githubusercontent.com/zeroclaw-labs/zeroclaw/master/install.sh | sh
-"${CARGO_HOME:-$HOME/.cargo}/bin/zeroclaw" quickstart
-```
-<!-- >>> end generated:readme-unix-fast <<< -->
-
-### Windows (recommended)
-
-Use the Rust-free [prebuilt PowerShell path](docs/book/src/setup/windows.md#option-1-prebuilt-binary-recommended) in the Windows setup guide. It installs the current release, updates PATH, and runs Quickstart.
-
-For the guided Unix installer, source builds, app and feature selection, and PATH behavior, compare the [installation paths](docs/book/src/getting-started/quickstart.md#install).
-
-Run `./install.sh --help` for the complete Unix installer flag reference.
-
-> **Working on the docs?** The translated documentation catalogues live in a
-> git submodule (`docs/book/po`). The Rust build does not need it, but building
-> or syncing the docs does. Clone with it, or add it to an existing clone:
->
-> ```bash
-> git clone --recurse-submodules https://github.com/zeroclaw-labs/zeroclaw.git
-> git submodule update --init docs/book/po   # existing clone
-> ```
-
-Platform-specific notes: [Linux](docs/book/src/setup/linux.md) · [macOS](docs/book/src/setup/macos.md) · [Windows](docs/book/src/setup/windows.md) · [FreeBSD](docs/book/src/setup/freebsd.md) · [NixOS](docs/book/src/setup/nixos.md) · [Docker](docs/book/src/setup/container.md)
+- `crates/zeroclaw-oracle/` — the isolated Oracle layer: connection manager (FreePDB / ADB), idempotent schema with in-place upgrades, `OracleMemory` (the full upstream `Memory` contract), ONNX embedding provider, session / state / config / prompt stores.
+- `[storage.oracle.<alias>]` — typed Oracle storage entries next to upstream's `sqlite` / `postgres` / `qdrant` ones. The password is a `#[secret]` field: encrypted at rest and masked in `GET /api/config`.
+- `memory.backend = "oracle"` is the first and recommended choice in every onboarding picker, and an unconfigured `oracle` alias still reaches a local Oracle AI Database Free container.
+- Legacy `[oracle]` sections from older zerooraclaw configs are migrated automatically into `[storage.oracle.default]`.
+- New CLI commands: `zerooraclaw setup-oracle` and `zerooraclaw oracle-inspect`.
+- OCI deployment assets under `deploy/oci/` and an optional OCI GenAI compatibility proxy under `oci-genai/`.
+- Upstream-only release, publishing and announcement CI lanes are removed.
 
 ## Quick start
 
-```bash
-zeroclaw quickstart               # one-shot setup: pick a provider, write a working config
-zeroclaw agent -a <alias>         # interactive chat using the [agents.<alias>] entry
-zeroclaw service install          # register as systemd/launchctl/Windows Service
-zeroclaw service start            # run it always-on in the background
-```
-
-Full walkthrough: [Quick start](docs/book/src/getting-started/quickstart.md) — or skip the safety gates with [YOLO mode](docs/book/src/getting-started/yolo.md) for dev boxes.
-
-## What ZeroClaw does
-
-- **Multi-channel** — one agent answering you across [every channel you configure](docs/book/src/channels/overview.md). Inbound messages from Discord, Telegram, Matrix, email, webhooks, CLI — all delivered to the same agent loop.
-- **Provider-agnostic** — [model providers](docs/book/src/providers/overview.md) are pluggable. Configure Anthropic, OpenAI, local Ollama, or any OpenAI-compatible endpoint. [Fallback chains and routing](docs/book/src/providers/routing.md) keep the agent running when a provider flakes.
-- **Security-first, with escape hatches** — default autonomy is `supervised`: medium-risk ops require approval, high-risk blocked. Workspace boundaries, command policy, OS-level sandboxes (Landlock / Bubblewrap / Seatbelt / Docker), and cryptographic [tool receipts](docs/book/src/security/tool-receipts.md) on every action. [YOLO mode](docs/book/src/getting-started/yolo.md) exists for trusted dev environments.
-- **Hardware-capable** — GPIO / I2C / SPI / USB on Raspberry Pi, STM32, Arduino, and ESP32 via the `Peripheral` trait. See [Hardware](docs/book/src/hardware/index.md).
-- **Gateway + dashboard** — HTTP / WebSocket gateway for clients, with a web dashboard for chat, memory browsing, config editing, cron management, and tool inspection.
-- **SOP engine** — event-triggered [Standard Operating Procedures](docs/book/src/sop/index.md) (MQTT / webhook / cron / peripheral) with approval gates and resumable runs.
-- **ACP** — IDE / editor integration via [Agent Client Protocol](docs/book/src/channels/acp.md) (JSON-RPC 2.0 over stdio).
-
-## Configuration
-
-One TOML file at `~/.zeroclaw/config.toml`. Pointers:
-
-- [Provider configuration](docs/book/src/providers/configuration.md) — the universal `[providers.models.<type>.<alias>]` schema
-- [Channels overview](docs/book/src/channels/overview.md) — per-channel `[channels.<type>.<alias>]` blocks
-- [Security overview](docs/book/src/security/overview.md) — autonomy, sandboxing, tool receipts
-- [Full config reference](https://docs.zeroclaw.com/master/en/reference/config.html) — generated from the live schema; every key documented
-
-A V3 config has at minimum four section headers (`<type>.<alias>` shaped) — a provider entry, an agent that references it, and a risk profile the agent gates against. A hand-written file should also start with `schema_version = 4`, the current schema version. See [Provider Configuration → Minimal working example](docs/book/src/providers/configuration.md#minimal-working-example) for the canonical four-section form with inline type/alias commentary.
-
-For standard OpenAI Codex subscription auth, Quickstart can write the provider
-entry for you:
+### Build
 
 ```bash
-zeroclaw auth login --model-provider openai-codex --import ~/.codex/auth.json  # if already signed in with Codex CLI
-zeroclaw quickstart --model-provider openai-codex --model gpt-5.4
+cargo build --release          # produces ./target/release/zerooraclaw
 ```
 
-The provider entry uses the canonical OpenAI shape; the alias below is an
-example:
+The `oracle` crate loads the Oracle client library at runtime: install
+[Oracle Instant Client](https://www.oracle.com/database/technologies/instant-client.html)
+(basic or basic lite) and make sure `libclntsh.so` is on `LD_LIBRARY_PATH`.
+
+### Start Oracle AI Database Free (optional)
+
+```bash
+docker run -d --name oracle-free -p 1521:1521 \
+  -e ORACLE_PWD='choose-a-password' \
+  container-registry.oracle.com/database/free:latest
+```
+
+Create a `zerooraclaw` user with `CONNECT, RESOURCE, CREATE MINING MODEL, DB_DEVELOPER_ROLE` and load the `ALL_MINILM_L12_V2` ONNX model (`DBMS_VECTOR.LOAD_ONNX_MODEL`).
+
+### Configure Oracle
 
 ```toml
-[providers.models.openai.coding]   # type = openai; alias = coding (you choose)
-model = "gpt-5.4"
-wire_api = "responses"
-requires_openai_auth = true
+[memory]
+backend = "oracle"            # or "oracle.<alias>"
+
+[storage.oracle.default]
+mode = "freepdb"              # or "adb"
+host = "localhost"
+port = 1521
+service = "FREEPDB1"
+user = "zerooraclaw"
+onnx_model = "ALL_MINILM_L12_V2"
+agent_id = "default"          # alias attributed to rows written without an explicit agent
+max_connections = 4
+# dsn = "tcps://adb.<region>.oraclecloud.com:1522/<svc>_high"   # adb mode
+# wallet_path = "/path/to/wallet"                                # adb mTLS
 ```
 
-…and point your agent at it with `model_provider = "openai.<alias>"`.
+Keep the password out of the file:
 
-Notes:
-
-- Normal OpenAI Codex subscription auth uses stored auth profiles, not an `api_key` on the provider entry.
-- Claude Max setup-token auth stays on the canonical Anthropic slot: run `claude setup-token`, choose `setup_token` in Quickstart, and paste the generated token into the API key/token prompt.
-- Only set `api_key` / `uri` on `[providers.models.openai.<alias>]` when intentionally targeting a custom OpenAI-compatible gateway or endpoint.
-- If you see `provider streaming failed, falling back to non-streaming chat`, ZeroClaw retries the same request in non-streaming mode. Check `zeroclaw auth status` before changing provider config.
-
-## Architecture
-
-```
-┌──────────────────────────────────────────────────────────────┐
-│            channels       gateway        ACP                 │
-│          (30+ adapters)   (REST/WS)    (JSON-RPC)            │
-│                        ↓                                     │
-│                   ZeroClaw runtime                           │
-│         ┌──────────┬──────────┬──────────┐                   │
-│         │  agent   │ security │   SOP    │                   │
-│         │   loop   │  policy  │  engine  │                   │
-│         └──────────┴──────────┴──────────┘                   │
-│              ↓          ↓           ↓                        │
-│          providers    tools      memory                      │
-│         (Anthropic,  (shell,    (SQLite,                     │
-│          OpenAI,     browser,    embeddings)                 │
-│          Ollama,     HTTP,                                   │
-│          ~20 more)   hardware)                               │
-└──────────────────────────────────────────────────────────────┘
+```bash
+export ZEROORACLAW_ORACLE_PASSWORD='your-password'  # pragma: allowlist secret
 ```
 
-Full detail with Mermaid diagrams: [Architecture overview](docs/book/src/architecture/overview.md) · [Request lifecycle](docs/book/src/architecture/request-lifecycle.md) · [Crates](docs/book/src/architecture/crates.md).
+Every field has a `ZEROORACLAW_ORACLE_*` override (`MODE`, `HOST`, `PORT`, `SERVICE`, `USER`, `PASSWORD`, `ONNX_MODEL`, `AGENT_ID`, `DSN`, `WALLET_PATH`, `MAX_CONNECTIONS`). Overrides are read at connect time and never copied into the process environment that tools, MCP servers and cron jobs inherit.
 
-## Contributing
+### Initialize the database schema
 
-Start with [how to contribute](docs/book/src/contributing/how-to.md). Larger changes go through the [RFC process](docs/book/src/contributing/rfcs.md). Real-time chat lives on [Discord](https://www.zeroclaw.com/discord) (the best way to reach the team); durable work tracking is on [GitHub issues](https://github.com/zeroclaw-labs/zeroclaw/issues).
+```bash
+./target/release/zerooraclaw setup-oracle
+```
 
-Good places to start:
+Creates or upgrades the `ZERO_*` tables and vector indexes, checks the ONNX model, and seeds `ZERO_PROMPTS` from the agent workspace (`IDENTITY.md`, `SOUL.md`, `USER.md`, `AGENT.md`, `AGENTS.md`).
 
-- New channel → `crates/zeroclaw-channels/`
-- New provider → `crates/zeroclaw-providers/`
-- New tool → `crates/zeroclaw-tools/`
-- Hardware support → `crates/zeroclaw-hardware/`
-- Docs → `docs/book/src/`
+### Inspect Oracle-backed state
 
-AI-assisted PRs are welcome; see [Contribution culture (RFC #5615)](https://github.com/zeroclaw-labs/zeroclaw/issues/5615) for the co-authorship norms.
+```bash
+./target/release/zerooraclaw oracle-inspect
+./target/release/zerooraclaw oracle-inspect memories
+./target/release/zerooraclaw oracle-inspect memories --search "rust"
+```
 
-<!-- BEGIN:RECENT_CONTRIBUTORS -->
-<!-- END:RECENT_CONTRIBUTORS -->
+### Create an agent and run it
 
-## Security
+```bash
+./target/release/zerooraclaw quickstart
+./target/release/zerooraclaw agent
+```
 
-Do not file public issues for security vulnerabilities. Email `security@zeroclaw.dev`. See [SECURITY.md](SECURITY.md) for the full policy.
+## OCI deployment
 
-## Official repository & impersonation notice
+Terraform and Resource Manager assets live in `deploy/oci/`. The cloud-init script provisions either a FreePDB container or an Autonomous Database and writes a `[storage.oracle.default]` entry plus `memory.backend = "oracle"`.
 
-This is the only official ZeroClaw repository:
+## OCI GenAI proxy
 
-> <https://github.com/zeroclaw-labs/zeroclaw>
+`oci-genai/` holds an optional OpenAI-compatible proxy for OCI Generative AI (`uv run --with-requirements oci-genai/requirements.txt oci-genai/proxy.py`), so inference and storage can both run on Oracle Cloud.
 
-Any other repository, organization, domain, or package claiming to be "ZeroClaw" or implying affiliation with ZeroClaw Labs is **unauthorized and not affiliated with this project**.
+## Notes
 
-## License
+- The Rust library crate stays `zeroclaw` (and the workspace crates `zeroclaw-*`) for compatibility with upstream code and tests; the binary is `zerooraclaw`.
+- `install.sh`, `zerooraclaw update` and the published container images come from upstream and install upstream `zeroclaw` without the Oracle layer. Build from source instead.
+- Upstream docs under `docs/book/` still describe the non-Oracle runtime behaviour.
 
-Dual-licensed: [MIT](LICENSE-MIT) OR [Apache 2.0](LICENSE-APACHE). You may choose either. Contributors automatically grant rights under both — see [CLA](docs/book/src/contributing/cla.md). The **ZeroClaw** name and logo are trademarks of ZeroClaw Labs.
+## Development
 
-## Sponsors
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
 
-Thanks to [Blacksmith](https://www.blacksmith.sh/) for sponsoring the CI infrastructure that builds and tests ZeroClaw.
+The Oracle layer has live integration tests that run against a real database:
 
-<p align="center">
-  <a href="https://www.blacksmith.sh/">
-    <img src="docs/assets/blacksmith-powered-wob.png" alt="CI powered by Blacksmith" width="368" />
-  </a>
-</p>
+```bash
+ZEROORACLAW_TEST_ORACLE_DSN=//localhost:1521/FREEPDB1 \
+ZEROORACLAW_TEST_ORACLE_USER=zerooraclaw \
+ZEROORACLAW_TEST_ORACLE_PASSWORD='...' \
+ZEROORACLAW_TEST_ORACLE_ONNX_MODEL=ALL_MINILM_L12_V2 \
+cargo test -p zeroclaw-oracle -- --ignored --test-threads=1
+```
 
-## Credits
-
-Built and maintained by the community — original creator [@theonlyhennygod](https://github.com/theonlyhennygod); project lead [@JordanTheJet](https://github.com/JordanTheJet). Full maintainer list in [Communication](docs/book/src/contributing/communication.md).
-
-Thanks to the communities that incubated early work: **Harvard University**, **MIT**, **Sundai Club**, and every contributor pushing it forward.
-
-<p align="center">
-  <a href="https://www.star-history.com/#zeroclaw-labs/zeroclaw&type=date&legend=top-left">
-    <picture>
-     <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=zeroclaw-labs/zeroclaw&type=date&theme=dark&legend=top-left" />
-     <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=zeroclaw-labs/zeroclaw&type=date&legend=top-left" />
-     <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=zeroclaw-labs/zeroclaw&type=date&legend=top-left" />
-    </picture>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/zeroclaw-labs/zeroclaw/graphs/contributors">
-    <img src="https://contrib.rocks/image?repo=zeroclaw-labs/zeroclaw" alt="ZeroClaw contributors" />
-  </a>
-</p>
+Set `ZEROORACLAW_TEST_ORACLE_ONNX_MODEL` only when that model is loaded in the database; it enables the
+semantic-recall test. Without the model, memory still works through keyword recall.
