@@ -4,11 +4,11 @@ setlocal enabledelayedexpansion
 :: ============================================================================
 :: ZeroClaw Windows Setup Script
 :: Simplifies building and installing ZeroClaw on Windows.
-:: Usage: setup.bat [--prebuilt | --minimal | --standard | --full | --help]
+:: Usage: setup.bat [--prebuilt | --minimal | --dist | --default | --all | --dry-run | --help]
 :: ============================================================================
 
-set "VERSION=0.6.2"
-set "RUST_MIN_VERSION=1.87"
+set "VERSION=0.9.1"
+set "RUST_MIN_VERSION=1.96.0"
 set "TARGET=x86_64-pc-windows-msvc"
 set "REPO=https://github.com/zeroclaw-labs/zeroclaw"
 
@@ -22,12 +22,20 @@ set "RESET=[0m"
 
 :: Parse arguments
 set "MODE=interactive"
+set "INSTALL_ROUTE="
+set "DRY_RUN=false"
+:parse_args
+if "%~1"==""           goto :start
 if "%~1"=="--help"     goto :show_help
 if "%~1"=="-h"         goto :show_help
-if "%~1"=="--prebuilt" set "MODE=prebuilt" & goto :start
-if "%~1"=="--minimal"  set "MODE=minimal"  & goto :start
-if "%~1"=="--standard" set "MODE=standard" & goto :start
-if "%~1"=="--full"     set "MODE=full"     & goto :start
+if "%~1"=="--dry-run"  set "DRY_RUN=true" & shift & goto :parse_args
+if "%~1"=="--prebuilt" set "MODE=prebuilt" & shift & goto :parse_args
+if "%~1"=="--minimal"  set "MODE=minimal"  & shift & goto :parse_args
+if "%~1"=="--dist"     set "MODE=dist"     & shift & goto :parse_args
+if "%~1"=="--default"  set "MODE=default"  & shift & goto :parse_args
+if "%~1"=="--all"      set "MODE=all"      & shift & goto :parse_args
+echo Unknown option: %~1
+goto :show_help
 
 :start
 echo.
@@ -53,15 +61,19 @@ if defined FREE_RAM_MB (
 )
 
 :: Check disk space
-for /f "tokens=3" %%a in ('dir /-C "%~dp0" 2^>nul ^| findstr /C:"bytes free"') do (
-    set /a "FREE_DISK_GB=%%a / 1073741824"
+for /f %%a in ('powershell -Command "[math]::Round((Get-PSDrive $env:SystemDrive).Free / 1GB)"') do (
+    set "FREE_DISK_GB=%%a"
 )
 
 :: Check Rust
 where cargo >nul 2>&1
 if %ERRORLEVEL% NEQ 0 (
     echo   %YELLOW%Rust not found.%RESET%
-    goto :install_rust
+    if "%DRY_RUN%"=="true" (
+        echo   [dry-run] Would install Rust via rustup
+    ) else (
+        goto :install_rust
+    )
 ) else (
     for /f "tokens=2" %%v in ('rustc --version 2^>nul') do set "RUST_VER=%%v"
     echo   %GREEN%OK%RESET% Rust !RUST_VER! found
@@ -70,7 +82,7 @@ if %ERRORLEVEL% NEQ 0 (
 :: Check Node.js (optional)
 where node >nul 2>&1
 if %ERRORLEVEL% NEQ 0 (
-    echo   %YELLOW%Node.js not found (optional - web dashboard will use stub).%RESET%
+    echo   %YELLOW%Node.js not found - optional, web dashboard will use stub%RESET%
 ) else (
     for /f "tokens=1" %%v in ('node --version 2^>nul') do set "NODE_VER=%%v"
     echo   %GREEN%OK%RESET% Node.js !NODE_VER! found
@@ -116,65 +128,50 @@ echo   %YELLOW%NOTE: You may need to restart your terminal for PATH changes.%RES
 goto :choose_mode
 
 :: ---- Choose build mode ----
+:: >>> generated:menu by `cargo generate installers` - do not edit <<<
 :choose_mode
-echo.
-
 if "%MODE%"=="prebuilt" goto :install_prebuilt
-if "%MODE%"=="minimal"  goto :build_minimal
-if "%MODE%"=="standard" goto :build_standard
-if "%MODE%"=="full"     goto :build_full
+if "%MODE%"=="minimal" goto :build_minimal
+if "%MODE%"=="dist" goto :build_dist
+if "%MODE%"=="default" goto :build_default
+if "%MODE%"=="all" goto :build_all
 
-:: Interactive mode
 echo %BOLD%[2/5] Choose installation method:%RESET%
 echo.
-echo   1) Prebuilt binary   - Download pre-compiled release (fastest, ~2 min)
-echo   2) Minimal build     - Default features only (~15 min)
-echo   3) Standard build    - Default + Lark/Feishu + Matrix (~20 min)
-echo   4) Full build        - All features including hardware + browser (~30 min)
+echo   1) Prebuilt binary - Download pre-compiled release (fastest)
+echo   2) minimal build - core only, no default features
+echo   3) dist build - standard distribution, minimal/full tools (recommended)
+echo   4) default build - default feature set
+echo   5) all build - every feature including hardware and browser
 echo.
-set /p "CHOICE=  Select [1-4] (default: 1): "
-
+set /p "CHOICE=  Select [1-5] (default: 1): "
 if "%CHOICE%"=="" set "CHOICE=1"
 if "%CHOICE%"=="1" goto :install_prebuilt
-if "%CHOICE%"=="2" goto :build_minimal
-if "%CHOICE%"=="3" goto :build_standard
-if "%CHOICE%"=="4" goto :build_full
-
-echo   %RED%Invalid choice. Please enter 1-4.%RESET%
+if "%CHOICE%"=="2" (set "MODE=minimal" & goto :build_minimal)
+if "%CHOICE%"=="3" (set "MODE=dist" & goto :build_dist)
+if "%CHOICE%"=="4" (set "MODE=default" & goto :build_default)
+if "%CHOICE%"=="5" (set "MODE=all" & goto :build_all)
+echo   %RED%Invalid choice. Please enter 1-5.%RESET%
 goto :choose_mode
+:: >>> end generated:menu <<<
 
 :: ---- Prebuilt binary ----
 :install_prebuilt
+set "INSTALL_ROUTE=prebuilt"
 echo.
 echo %BOLD%[3/5] Downloading prebuilt binary...%RESET%
 
-:: Try to get latest release URL via gh or curl
-where gh >nul 2>&1
-if %ERRORLEVEL% EQU 0 (
-    for /f "tokens=*" %%u in ('gh release view --repo %REPO% --json assets --jq ".assets[] | select(.name | test(\"windows-msvc\")) | .url" 2^>nul') do (
-        set "DOWNLOAD_URL=%%u"
-    )
+if "%DRY_RUN%"=="true" (
+    echo   [dry-run] Would download the prebuilt Windows release archive
+    echo   [dry-run] Would verify SHA256SUMS from the same release before extraction
+    echo   [dry-run] Would install to %USERPROFILE%\.zeroclaw\bin
+    echo   [dry-run] Would add %USERPROFILE%\.zeroclaw\bin to PATH
+    goto :dry_run_done
 )
 
-if not defined DOWNLOAD_URL (
-    :: Fallback: construct URL from known release pattern
-    set "DOWNLOAD_URL=https://github.com/zeroclaw-labs/zeroclaw/releases/latest/download/zeroclaw-%TARGET%.zip"
-)
-
-echo   Downloading from release...
-curl -sSfL -o "%TEMP%\zeroclaw-windows.zip" "!DOWNLOAD_URL!"
-if %ERRORLEVEL% NEQ 0 (
-    echo   %YELLOW%Prebuilt binary not available. Falling back to source build (standard).%RESET%
-    goto :build_standard
-)
-
-:: Extract
-echo   Extracting...
-mkdir "%USERPROFILE%\.zeroclaw\bin" 2>nul
-tar -xf "%TEMP%\zeroclaw-windows.zip" -C "%USERPROFILE%\.zeroclaw\bin"
-if %ERRORLEVEL% NEQ 0 (
-    powershell -Command "Expand-Archive -Force '%TEMP%\zeroclaw-windows.zip' '%USERPROFILE%\.zeroclaw\bin'"
-)
+echo   Downloading and verifying the release checksum...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\install_windows_prebuilt.ps1"
+if errorlevel 1 goto :error_exit
 
 :: Add to PATH if not already there
 echo %PATH% | findstr /I /C:".zeroclaw\bin" >nul 2>&1
@@ -185,31 +182,49 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo   %GREEN%OK%RESET% Binary installed to %USERPROFILE%\.zeroclaw\bin\zeroclaw.exe
-goto :post_install
+if exist "%USERPROFILE%\.zeroclaw\bin\zerocode.exe" (
+    echo   %GREEN%OK%RESET% TUI installed to %USERPROFILE%\.zeroclaw\bin\zerocode.exe
+)
+goto verify
 
-:: ---- Minimal build ----
+:: ---- Source build presets ----
+:: >>> generated:presets by `cargo generate installers` - do not edit <<<
 :build_minimal
+set "FEATURES=--no-default-features"
+set "BUILD_DESC=minimal (core only, no default features)"
+goto :do_build
+
+:build_dist
+set "FEATURES=--no-default-features --features acp-bridge,agent-runtime,channel-acp-server,channel-discord,channel-email,channel-filesystem,channel-git,channel-lark,channel-matrix,channel-telegram,channel-webhook,gateway,observability-prometheus,plugins-wasm-cranelift,schema-export,tool-claude-code,tool-claude-code-runner,tool-codex-cli,tool-composio,tool-google-workspace,tool-jira,tool-linkedin,tool-microsoft365,tool-notion,tool-opencode-cli,tool-project-intel,tools-external,whatsapp-web"
+set "BUILD_DESC=dist (standard distribution, minimal/full tools (recommended))"
+goto :do_build
+
+:build_default
 set "FEATURES="
-set "BUILD_DESC=minimal (default features)"
+set "BUILD_DESC=default (default feature set)"
 goto :do_build
 
-:: ---- Standard build ----
-:build_standard
-set "FEATURES=--features channel-matrix,channel-lark"
-set "BUILD_DESC=standard (Matrix + Lark/Feishu)"
+:build_all
+set "FEATURES=--no-default-features --features acp-bridge,agent-runtime,browser-native,channel-acp-server,channel-amqp,channel-bluesky,channel-clawdtalk,channel-dingtalk,channel-discord,channel-email,channel-feishu,channel-filesystem,channel-git,channel-imessage,channel-lark,channel-line,channel-linq,channel-matrix,channel-mattermost,channel-mochat,channel-mqtt,channel-nextcloud,channel-nostr,channel-notion,channel-qq,channel-reddit,channel-signal,channel-slack,channel-telegram,channel-twitter,channel-voice-call,channel-webhook,channel-wechat,channel-wecom,channel-wecom-ws,channel-whatsapp-cloud,dev-sim,gateway,hardware,memory-postgres,observability-otel,observability-prometheus,peripheral-rpi,plugins-wasm,plugins-wasm-cranelift,plugins-wasm-pulley,plugins-wasm-runtime-only,probe,provider-gitea,provider-github,sandbox-bubblewrap,sandbox-landlock,schema-export,tool-claude-code,tool-claude-code-runner,tool-codex-cli,tool-composio,tool-google-workspace,tool-jira,tool-linkedin,tool-microsoft365,tool-notion,tool-opencode-cli,tool-project-intel,tools-external,webauthn,whatsapp-web"
+set "BUILD_DESC=all (every feature including hardware and browser)"
 goto :do_build
-
-:: ---- Full build ----
-:build_full
-set "FEATURES=--features channel-matrix,channel-lark,browser-native,hardware,rag-pdf,observability-otel"
-set "BUILD_DESC=full (all features)"
-goto :do_build
+:: >>> end generated:presets <<<
 
 :: ---- Build from source ----
 :do_build
+set "INSTALL_ROUTE=source"
 echo.
 echo %BOLD%[3/5] Building ZeroClaw (%BUILD_DESC%)...%RESET%
 echo   Target: %TARGET%
+
+if "%DRY_RUN%"=="true" (
+    echo   [dry-run] Would run: cargo build --release --locked %FEATURES% --target %TARGET%
+    echo   [dry-run] Would run: cargo build --release --locked -p zerocode --target %TARGET%
+    echo   [dry-run] Would install to %USERPROFILE%\.zeroclaw\bin
+    echo   [dry-run] Would build web dashboard ^(cargo web build^) and install to %LOCALAPPDATA%\zeroclaw\web\dist
+    echo   [dry-run] Would add %USERPROFILE%\.zeroclaw\bin to PATH
+    goto :dry_run_done
+)
 
 :: Ensure we're in the repo root (check for Cargo.toml)
 if not exist "Cargo.toml" (
@@ -227,25 +242,48 @@ rustup target add %TARGET% >nul 2>&1
 echo   This may take 15-30 minutes on first build...
 echo.
 
+echo   Command: cargo build --release --locked %FEATURES% --target %TARGET%
 cargo build --release --locked %FEATURES% --target %TARGET%
 if %ERRORLEVEL% NEQ 0 (
     echo.
     echo   %RED%ERROR: Build failed.%RESET%
     echo   Common fixes:
-    echo   - Ensure Visual Studio Build Tools are installed (C++ workload)
+    echo   - Ensure Visual Studio Build Tools are installed - C++ workload
     echo   - Run: rustup update
-    echo   - Check disk space (6 GB needed)
+    echo   - Check disk space - 6 GB needed
     goto :error_exit
 )
 
 echo   %GREEN%OK%RESET% Build succeeded.
+
+echo   Command: cargo build --release --locked -p zerocode --target %TARGET%
+cargo build --release --locked -p zerocode --target %TARGET%
+if %ERRORLEVEL% NEQ 0 (
+    echo.
+    echo   %RED%ERROR: zerocode TUI build failed.%RESET%
+    echo   zerocode ships with every install; a partial install is not produced.
+    echo   Fix the build error above and re-run setup.bat.
+    goto :error_exit
+)
 
 :: Copy binary to a convenient location
 echo.
 echo %BOLD%[4/5] Installing binary...%RESET%
 mkdir "%USERPROFILE%\.zeroclaw\bin" 2>nul
 copy /Y "target\%TARGET%\release\zeroclaw.exe" "%USERPROFILE%\.zeroclaw\bin\zeroclaw.exe" >nul
-echo   %GREEN%OK%RESET% Installed to %USERPROFILE%\.zeroclaw\bin\zeroclaw.exe
+if exist "target\%TARGET%\release\zerocode.exe" (
+    copy /Y "target\%TARGET%\release\zerocode.exe" "%USERPROFILE%\.zeroclaw\bin\zerocode.exe" >nul
+    echo   %GREEN%OK%RESET% TUI installed to %USERPROFILE%\.zeroclaw\bin\zerocode.exe
+)
+set "BIN_PATH=%USERPROFILE%\.zeroclaw\bin\zeroclaw.exe"
+for /f %%S in ('powershell -NoProfile -Command "[math]::Round(((Get-Item -LiteralPath ''%BIN_PATH%'').Length / 1MB), 2)"') do (
+    set "BINARY_MB=%%S"
+)
+if defined BINARY_MB (
+    echo   %GREEN%OK%RESET% Installed to %USERPROFILE%\.zeroclaw\bin\zeroclaw.exe ^(%BINARY_MB% MB^)
+) else (
+    echo   %GREEN%OK%RESET% Installed to %USERPROFILE%\.zeroclaw\bin\zeroclaw.exe ^(size unavailable^)
+)
 
 :: Add to PATH if not already there
 echo %PATH% | findstr /I /C:".zeroclaw\bin" >nul 2>&1
@@ -255,10 +293,34 @@ if %ERRORLEVEL% NEQ 0 (
     echo   %GREEN%OK%RESET% Added to PATH
 )
 
-goto :post_install
+:: Build and install the web dashboard so the gateway serves it. Mirrors
+:: install.sh: assets must land where the gateway auto-detects them
+:: (%LOCALAPPDATA%\zeroclaw\web\dist) so a service-launched daemon finds
+:: them regardless of working directory.
+where npm >nul 2>&1
+if %ERRORLEVEL% EQU 0 (
+    echo   Building web dashboard ^(cargo web build^)...
+    cargo web build
+    if %ERRORLEVEL% EQU 0 (
+        if exist "web\dist\index.html" (
+            mkdir "%LOCALAPPDATA%\zeroclaw\web\dist" 2>nul
+            robocopy "web\dist" "%LOCALAPPDATA%\zeroclaw\web\dist" /MIR /NFL /NDL /NJH /NJS >nul
+            echo   %GREEN%OK%RESET% Web dashboard installed to %LOCALAPPDATA%\zeroclaw\web\dist
+        )
+    ) else (
+        echo   %YELLOW%WARNING: dashboard build failed; gateway runs in API-only mode.%RESET%
+        echo   %YELLOW%Re-run setup.bat once the build issue is resolved.%RESET%
+    )
+) else (
+    echo   %YELLOW%npm not found - skipping dashboard build. The gateway will run%RESET%
+    echo   %YELLOW%in API-only mode. Install Node.js and re-run setup.bat to build%RESET%
+    echo   %YELLOW%and install the dashboard.%RESET%
+)
+
+goto verify
 
 :: ---- Post install ----
-:post_install
+:verify
 echo.
 echo %BOLD%[5/5] Verifying installation...%RESET%
 
@@ -283,10 +345,26 @@ echo %BOLD%%GREEN%=========================================%RESET%
 echo %BOLD%%GREEN%  ZeroClaw setup complete!%RESET%
 echo %BOLD%%GREEN%=========================================%RESET%
 echo.
+:: >>> generated:post-install by `cargo generate installers` - do not edit <<<
 echo   Next steps:
-echo     1. Restart your terminal (for PATH changes)
-echo     2. Run: zeroclaw init
-echo     3. Configure your API key in %%USERPROFILE%%\.zeroclaw\config.toml
+if /I "%INSTALL_ROUTE%"=="prebuilt" (
+echo     1. PATH is ready in this terminal and future terminals
+echo     2. Run: zeroclaw quickstart
+echo     3. Configure a model provider during Quickstart
+echo     4. Launch the TUI when installed: zerocode
+) else (
+echo     1. PATH is ready in this terminal and future terminals
+if /I "%MODE%"=="minimal" (
+echo     2. Minimal build excludes quickstart ^(zeroclaw quickstart is unavailable^)
+echo     3. Configure model providers with the supported config surface
+echo     4. Use reduced CLI path: zeroclaw agent --message "Hello"
+) else (
+echo     2. Run: zeroclaw quickstart
+echo     3. Configure a model provider during Quickstart
+echo     4. Launch the TUI when installed: zerocode
+)
+)
+:: >>> end generated:post-install <<<
 echo.
 echo   Alternative install via Scoop:
 echo     scoop bucket add zeroclaw https://github.com/zeroclaw-labs/scoop-zeroclaw
@@ -305,16 +383,18 @@ echo Usage: setup.bat [OPTIONS]
 echo.
 echo Options:
 echo   --prebuilt    Download pre-compiled binary (fastest)
-echo   --minimal     Build with default features only
-echo   --standard    Build with Matrix + Lark/Feishu
-echo   --full        Build with all features
+echo   --minimal     Build core only ^(--no-default-features^)
+echo   --dist        Build standard distribution, minimal/full tools (recommended)
+echo   --default     Build the default feature set
+echo   --all         Build every feature including hardware and browser
+echo   --dry-run     Show what would happen without building or installing
 echo   --help, -h    Show this help message
 echo.
 echo Without arguments, runs in interactive mode.
 echo.
 echo Prerequisites:
 echo   - Git (required)
-echo   - Rust 1.87+ (auto-installed if missing)
+echo   - Rust 1.96.0+ (auto-installed if missing)
 echo   - Visual Studio Build Tools with C++ workload (for source builds)
 echo   - Node.js (optional, for web dashboard)
 echo.
@@ -328,6 +408,12 @@ echo Need help? Open an issue at %REPO%/issues
 echo.
 endlocal
 exit /b 1
+
+:: ---- Dry-run summary ----
+:dry_run_done
+echo.
+echo   %GREEN%Dry run complete.%RESET% No changes were made.
+goto :end
 
 :: ---- Clean exit ----
 :end

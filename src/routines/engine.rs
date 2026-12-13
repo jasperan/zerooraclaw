@@ -1,16 +1,10 @@
 //! Routines engine — event-triggered automation with pattern matching and
 //! cooldown enforcement.
-//!
-//! A **routine** is a lightweight automation rule: when an event matches one of
-//! its patterns, the associated action fires (provided cooldown has elapsed).
-//! The engine bridges channel messages, cron ticks, webhooks, and system events
-//! into the existing SOP pipeline.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info, warn};
 
 use super::event_matcher::{EventPattern, RoutineEvent, matches_any};
 
@@ -128,7 +122,6 @@ impl RoutinesEngine {
     }
 
     /// Dispatch an event to all matching routines.
-    ///
     /// Returns a result for each matching routine (fired, cooldown, or
     /// disabled).  If no routine matches, returns `[NoMatch]`.
     pub fn dispatch(&mut self, event: &RoutineEvent) -> Vec<RoutineDispatchResult> {
@@ -141,7 +134,12 @@ impl RoutinesEngine {
             }
 
             if !routine.enabled {
-                debug!(routine = %routine.name, "routine matched but disabled");
+                ::zeroclaw_log::record!(
+                    DEBUG,
+                    ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                        .with_attrs(::serde_json::json!({"routine": routine.name})),
+                    "routine matched but disabled"
+                );
                 results.push(RoutineDispatchResult::Disabled {
                     routine_name: routine.name.clone(),
                 });
@@ -149,27 +147,23 @@ impl RoutinesEngine {
             }
 
             // Check cooldown
-            if routine.cooldown_secs > 0 {
-                if let Some(last_fired) = self.cooldowns.get(&routine.name) {
-                    let elapsed = now.saturating_duration_since(*last_fired);
-                    let cooldown = Duration::from_secs(routine.cooldown_secs);
-                    if elapsed < cooldown {
-                        let remaining = cooldown.saturating_sub(elapsed).as_secs();
-                        debug!(
-                            routine = %routine.name,
-                            remaining_secs = remaining,
-                            "routine in cooldown"
-                        );
-                        results.push(RoutineDispatchResult::Cooldown {
-                            routine_name: routine.name.clone(),
-                            remaining_secs: remaining,
-                        });
-                        continue;
-                    }
+            if routine.cooldown_secs > 0
+                && let Some(last_fired) = self.cooldowns.get(&routine.name)
+            {
+                let elapsed = now.saturating_duration_since(*last_fired);
+                let cooldown = Duration::from_secs(routine.cooldown_secs);
+                if elapsed < cooldown {
+                    let remaining = cooldown.saturating_sub(elapsed).as_secs();
+                    ::zeroclaw_log::record!(DEBUG, ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note).with_attrs(::serde_json::json!({"routine": routine.name, "remaining_secs": remaining})), "routine in cooldown");
+                    results.push(RoutineDispatchResult::Cooldown {
+                        routine_name: routine.name.clone(),
+                        remaining_secs: remaining,
+                    });
+                    continue;
                 }
             }
 
-            info!(routine = %routine.name, source = %event.source, topic = %event.topic, "routine fired");
+            ::zeroclaw_log::record!(INFO, ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note).with_attrs(::serde_json::json!({"routine": routine.name, "source": event.source, "topic": event.topic})), "routine fired");
             self.cooldowns.insert(routine.name.clone(), now);
             results.push(RoutineDispatchResult::Fired {
                 routine_name: routine.name.clone(),
@@ -196,12 +190,23 @@ pub fn load_routines_from_file(path: &std::path::Path) -> Vec<Routine> {
         Ok(content) => match toml::from_str::<RoutinesManifest>(&content) {
             Ok(manifest) => manifest.routines,
             Err(e) => {
-                warn!("Failed to parse routines file {}: {e}", path.display());
+                ::zeroclaw_log::record!(
+                    WARN,
+                    ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                        .with_outcome(::zeroclaw_log::EventOutcome::Unknown)
+                        .with_attrs(::serde_json::json!({"error": format!("{}", e)})),
+                    &format!("Failed to parse routines file {}", path.display())
+                );
                 Vec::new()
             }
         },
         Err(e) => {
-            debug!("Routines file not found at {}: {e}", path.display());
+            ::zeroclaw_log::record!(
+                DEBUG,
+                ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
+                    .with_attrs(::serde_json::json!({"error": format!("{}", e)})),
+                &format!("Routines file not found at {}", path.display())
+            );
             Vec::new()
         }
     }

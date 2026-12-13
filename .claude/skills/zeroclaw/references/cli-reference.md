@@ -1,6 +1,6 @@
 # ZeroClaw CLI Reference
 
-Complete command reference for the `zeroclaw` binary.
+Curated operational reference for common `zeroclaw` commands. It is not an exhaustive command tree; use `zeroclaw --help` and `zeroclaw <command> --help` for the commands and flags in the installed build.
 
 ## Table of Contents
 
@@ -25,12 +25,14 @@ Complete command reference for the `zeroclaw` binary.
 Interactive chat or single-message mode.
 
 ```bash
-zeroclaw agent                                          # Interactive REPL
-zeroclaw agent -m "Summarize today's logs"              # Single message
-zeroclaw agent -p anthropic --model claude-sonnet-4-6   # Override provider/model
-zeroclaw agent -t 0.3                                   # Set temperature
-zeroclaw agent --peripheral nucleo-f401re:/dev/ttyACM0  # Attach hardware
+zeroclaw agent -a assistant                                          # Interactive REPL
+zeroclaw agent -a assistant -m "Summarize today's logs"              # Single message
+zeroclaw agent -a assistant -p anthropic --model claude-sonnet-4-6   # Override provider/model
+zeroclaw agent -a assistant -t 0.3                                   # Set temperature
+zeroclaw agent -a assistant --peripheral nucleo-f401re:/dev/ttyACM0  # Attach hardware
 ```
+
+`-a <alias>` is required and must match a configured `[agents.<alias>]` entry — there is no default agent.
 
 **Key flags:**
 - `-m <message>` — single message mode (no REPL)
@@ -43,28 +45,24 @@ The agent has access to 30+ tools gated by security policy: shell, file_read, fi
 
 ---
 
-## Onboarding
+## Quickstart
 
-First-time setup or reconfiguration.
+First-time setup. Picks a model provider, writes a working `~/.zeroclaw/config.toml`, and binds one agent to that provider in a single shot.
 
 ```bash
-zeroclaw onboard                                 # Quick mode (default: openrouter)
-zeroclaw onboard --provider anthropic            # Quick mode with specific provider
-zeroclaw onboard                                 # Guided wizard (default)
-zeroclaw onboard --memory sqlite                 # Set memory backend
-zeroclaw onboard --force                         # Overwrite existing config
-zeroclaw onboard --channels-only                 # Repair channels only
+zeroclaw quickstart                                                           # Interactive prompts
+zeroclaw quickstart --model-provider ollama --model qwen2.5:7b                # Non-interactive (local)
+zeroclaw quickstart --model-provider openrouter --model openrouter/auto \
+                    --api-key sk-or-... --agent or                            # Non-interactive (hosted)
 ```
 
-**Key flags:**
-- `--provider <name>` — openrouter (default), anthropic, openai, ollama
-- `--model <model>` — default model
-- `--memory <backend>` — sqlite, markdown, lucid, none
-- `--force` — overwrite existing config.toml
-- `--channels-only` — only repair channel configuration
-- `--reinit` — start fresh (backs up existing config)
+**Flags:**
+- `--model-provider <name>` — anthropic, openai, openrouter, ollama, gemini, glm, telnyx, …
+- `--model <id>` — model id to write for the new provider entry
+- `--api-key <key>` — API key (omit for local providers like ollama)
+- `--agent <alias>` — agent alias (defaults to a sanitized provider name)
 
-Creates `~/.zeroclaw/config.toml` with `0600` permissions.
+Creates `~/.zeroclaw/config.toml` with `0600` permissions. Quickstart is idempotent: re-running it on a configured install leaves the existing config alone. To change one field afterward, use `zeroclaw config set <path> <value>`; to reconfigure channels, use `zeroclaw config set channels.<type>.<alias>.<field> <value>`. For secret fields, omit the value to use the masked input prompt, for example `zeroclaw config set channels.telegram.default.bot-token`. Per-channel guides live under [Channels → Overview](../../../../docs/book/src/channels/overview.md).
 
 ---
 
@@ -129,10 +127,11 @@ zeroclaw models status                            # Current model info
 ```
 
 Model routing in config.toml:
+
 ```toml
 [[model_routes]]
 hint = "reasoning"
-provider = "openrouter"
+model_provider = "openrouter"
 model = "anthropic/claude-sonnet-4-6"
 ```
 
@@ -177,51 +176,31 @@ zeroclaw service uninstall   # Remove the service
 
 ## Channels
 
-Channels are configured in `config.toml` under `[channels]` and `[channels_config.*]`.
+Channels use alias-keyed entries under `[channels.<type>.<alias>]`. Availability depends on the installed build's feature set; consult the current channel guide and generated config reference before configuring a channel.
 
 ```bash
 zeroclaw channels list       # List configured channels
-zeroclaw channels doctor     # Check channel health
-```
-
-Supported channels (21 total): Telegram, Discord, Slack, WhatsApp (Meta), WATI, Linq (iMessage/RCS/SMS), Email (IMAP/SMTP), IRC, Matrix, Nostr, Signal, Nextcloud Talk, and more.
-
-Channel config example (Telegram):
-```toml
-[channels]
-telegram = true
-
-[channels_config.telegram]
-bot_token = "..."
-allowed_users = [123456789]
+zeroclaw channel doctor      # Check channel health
 ```
 
 ---
 
 ## Security & Emergency Stop
 
-```bash
-zeroclaw estop --level kill-all                              # Stop everything
-zeroclaw estop --level network-kill                          # Block all network access
-zeroclaw estop --level domain-block --domain "*.example.com" # Block specific domains
-zeroclaw estop --level tool-freeze --tool shell              # Freeze specific tool
-zeroclaw estop status                                        # Check estop state
-zeroclaw estop resume --network                              # Resume (may require OTP)
-```
+**Emergency stop is not enforced.** No running agent, daemon, or tool reads the state file `zeroclaw estop` used to write, so it stops nothing. Every form of the command (including `status` and `resume`) refuses to run and changes no state. Do not use it to halt the agent. To halt the agent now, stop the ZeroClaw process itself.
 
-**Estop levels:**
-- `kill-all` — nuclear option, stops all agent activity
-- `network-kill` — blocks all outbound network
-- `domain-block` — blocks specific domain patterns
-- `tool-freeze` — freezes individual tools
+The command still accepts `--level kill-all|network-kill|domain-block|tool-freeze`, `--domain`, `--tool`, `resume --network|--domain|--tool`, and `resume --otp`, but each invocation ends with the not-enforced error.
 
-Autonomy config in config.toml:
+Autonomy lives on a risk profile and a runtime profile, both alias-keyed; the agent points at them via `[agents.<alias>] risk_profile = "..."` and `runtime_profile = "..."`:
+
 ```toml
-[autonomy]
-level = "supervised"                           # read_only | supervised | full
+[risk_profiles.assistant]
+level = "supervised"                           # readonly | supervised | full
 workspace_only = true
 allowed_commands = ["git", "cargo", "python"]
 forbidden_paths = ["/etc", "/root", "~/.ssh"]
+
+[runtime_profiles.assistant]
 max_actions_per_hour = 20
 max_cost_per_day_cents = 500
 ```
@@ -241,7 +220,7 @@ zeroclaw peripheral flash --port /dev/cu.usbmodem101    # Flash Arduino firmware
 
 **Supported boards:** STM32 Nucleo-F401RE, Arduino Uno R4, Raspberry Pi GPIO, ESP32.
 
-Attach to agent session: `zeroclaw agent --peripheral nucleo-f401re:/dev/ttyACM0`
+Attach to agent session: `zeroclaw agent -a assistant --peripheral nucleo-f401re:/dev/ttyACM0`
 
 ---
 

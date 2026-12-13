@@ -1,8 +1,12 @@
 import { useState, useEffect } from 'react';
-import { Puzzle, Check, Zap, Clock } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Puzzle, Check, Zap, ArrowRight } from 'lucide-react';
 import type { Integration } from '@/types/api';
 import { getIntegrations } from '@/lib/api';
 import { t } from '@/lib/i18n';
+import { Badge, Card, PageHeader } from '@/components/ui';
+import type { BadgeTone } from '@/components/ui';
+import { configHref } from '@/pages/integrations.logic';
 
 function statusBadge(status: Integration['status']) {
   switch (status) {
@@ -10,30 +14,42 @@ function statusBadge(status: Integration['status']) {
       return {
         icon: Check,
         label: t('integrations.status_active'),
-        color: 'var(--color-status-success)',
-        border: 'rgba(0, 230, 138, 0.2)',
-        bg: 'rgba(0, 230, 138, 0.06)'
+        tone: 'ok' as BadgeTone,
       };
     case 'Available':
       return {
         icon: Zap,
         label: t('integrations.status_available'),
-        color: 'var(--pc-accent)',
-        border: 'var(--pc-accent-dim)',
-        bg: 'var(--pc-accent-glow)'
+        tone: 'neutral' as BadgeTone,
       };
-    case 'ComingSoon':
+    // `status` is the declared union, but the value comes from unvalidated
+    // backend JSON — any drift (a new state, lowercase 'active', whitespace)
+    // would otherwise return undefined and crash the caller's badge.icon /
+    // badge.tone deref inside .map. Fall back to a neutral badge that echoes
+    // the raw status so an unknown state still renders something meaningful.
+    default:
       return {
-        icon: Clock,
-        label: t('integrations.status_coming_soon'),
-        color: 'var(--pc-text-muted)',
-        border: 'var(--pc-border)',
-        bg: 'transparent'
+        icon: Puzzle,
+        label: String(status),
+        tone: 'neutral' as BadgeTone,
       };
   }
 }
 
+// Display labels for the integration `category` enum, keyed by the stable
+// enum-variant value the API emits (Chat / AiModel / ToolsAutomation /
+// Platform). Routed through t() at the call site so the label localizes;
+// unknown/future variants fall back to the API's derived display label, then
+// the raw key. Values mirror the backend IntegrationCategory::label().
+const CATEGORY_LABEL_KEYS: Record<string, string> = {
+  Chat: 'integrations.cat_chat',
+  AiModel: 'integrations.cat_ai_model',
+  ToolsAutomation: 'integrations.cat_tools_automation',
+  Platform: 'integrations.cat_platform',
+};
+
 export default function Integrations() {
+  const navigate = useNavigate();
   const [integrations, setIntegrations] = useState<Integration[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -59,88 +75,131 @@ export default function Integrations() {
     return acc;
   }, {});
 
+  // Resolve a category enum key to its human label. 'all' is the synthetic
+  // filter pseudo-category; known keys localize in the web bundle, and future
+  // API keys can still render their backend-derived label.
+  const labelFor = (cat: string): string => {
+    if (cat === 'all') return t('integrations.cat_all');
+    const key = CATEGORY_LABEL_KEYS[cat];
+    if (key) return t(key);
+    return integrations.find((integration) => integration.category === cat)?.category_label ?? cat;
+  };
+
   if (error) {
     return (
-    <div className="p-6 animate-fade-in">
-      <div className="rounded-2xl border p-4" style={{ background: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.2)', color: '#f87171' }}>
-        {t('integrations.load_error')}: {error}
+      <div className="p-6">
+        <div className="rounded-[var(--radius-md)] border border-status-error/25 bg-status-error/10 p-4 text-sm text-status-error">
+          {t('integrations.load_error')}: {error}
+        </div>
       </div>
-    </div>
-  );
+    );
   }
 
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <div className="h-8 w-8 border-2 rounded-full animate-spin" style={{ borderColor: 'var(--pc-border)', borderTopColor: 'var(--pc-accent)' }} />
+        <div className="h-8 w-8 border-2 rounded-full animate-spin border-pc-border" style={{ borderTopColor: 'var(--pc-accent)' }} />
       </div>
     );
   }
 
   return (
-    <div className="p-6 space-y-6 animate-fade-in">
-      <div className="flex items-center gap-2">
-        <Puzzle className="h-5 w-5" style={{ color: 'var(--pc-accent)' }} />
-        <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--pc-text-primary)' }}>
-          {t('integrations.title')} ({integrations.length})
-        </h2>
-      </div>
+    <div className="p-6 space-y-6">
+      <PageHeader
+        title={t('integrations.title')}
+        description={t('integrations.subtitle')}
+        actions={<Badge tone="neutral">{integrations.length}</Badge>}
+      />
 
-      {/* Category Filter Tabs */}
       <div className="flex flex-wrap gap-2">
-        {categories.map((cat) => (
-          <button
-            key={cat}
-            onClick={() => setActiveCategory(cat)}
-            className="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all capitalize"
-            style={activeCategory === cat
-              ? { background: 'var(--pc-accent)', color: 'white' }
-              : { color: 'var(--pc-text-muted)', border: '1px solid var(--pc-border)', background: 'transparent' }
-            }
-          >
-            {cat}
-          </button>
-        ))}
+        {categories.map((cat) => {
+          const active = activeCategory === cat;
+          return (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setActiveCategory(cat)}
+              className={[
+                'px-3 h-7 inline-flex items-center rounded-[var(--radius-md)] text-[13px] font-medium transition-colors cursor-pointer border',
+                active
+                  ? 'bg-pc-accent border-transparent text-[#0b1220]'
+                  : 'bg-transparent border-pc-border text-pc-text-secondary hover:bg-[var(--pc-hover)] hover:text-pc-text hover:border-pc-border-strong',
+              ].join(' ')}
+            >
+              {labelFor(cat)}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Grouped Integration Cards */}
       {Object.keys(grouped).length === 0 ? (
-        <div className="card p-8 text-center">
-          <Puzzle className="h-10 w-10 mx-auto mb-3" style={{ color: 'var(--pc-text-faint)' }} />
-          <p style={{ color: 'var(--pc-text-muted)' }}>{t('integrations.empty')}</p>
-        </div>
+        <Card className="p-10 text-center">
+          <Puzzle className="h-10 w-10 mx-auto mb-3 text-pc-text-faint" />
+          <p className="text-sm text-pc-text-muted">{t('integrations.empty')}</p>
+        </Card>
       ) : (
         Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b)).map(([category, items]) => (
           <div key={category}>
-            <h3 className="text-[10px] font-semibold uppercase tracking-wider mb-3 capitalize" style={{ color: 'var(--pc-text-faint)' }}>
-              {category}
+            <h3 className="text-[11px] font-medium uppercase tracking-wider mb-3 text-pc-text-faint">
+              {labelFor(category)}
             </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 stagger-children">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
               {items.map((integration) => {
                 const badge = statusBadge(integration.status);
                 const BadgeIcon = badge.icon;
-                return (
-                  <div
-                    key={integration.name}
-                    className="card p-5 animate-slide-in-up"
-                  >
+                const href = configHref(integration.name, integration.category, integration.key);
+                const ctaLabel =
+                  integration.status === 'Active'
+                    ? t('integrations.configure')
+                    : t('integrations.set_up');
+                const body = (
+                  <>
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <h4 className="text-sm font-semibold truncate" style={{ color: 'var(--pc-text-primary)' }}>
+                        <h4 className="text-sm font-medium truncate text-pc-text">
                           {integration.name}
                         </h4>
-                        <p className="text-sm mt-1 line-clamp-2" style={{ color: 'var(--pc-text-muted)' }}>
+                        <p className="text-sm mt-1 line-clamp-2 text-pc-text-muted">
                           {integration.description}
                         </p>
                       </div>
-                      <span
-                        className="flex-shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border"
-                        style={badge}
-                      >
+                      <Badge tone={badge.tone} className="flex-shrink-0">
                         <BadgeIcon className="h-3 w-3" />
                         {badge.label}
-                      </span>
+                      </Badge>
                     </div>
+                    {href && (
+                      <div className="flex items-center gap-1 text-[13px] font-medium text-pc-accent">
+                        {ctaLabel}
+                        <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                      </div>
+                    )}
+                  </>
+                );
+                // Configurable integrations are launcher buttons; the rest
+                // (Platform/OS facts) render as inert status tiles.
+                return href ? (
+                  <button
+                    key={integration.name}
+                    type="button"
+                    onClick={() => navigate(href)}
+                    aria-label={`${ctaLabel}: ${integration.name}`}
+                    className={[
+                      'group p-5 w-full text-left flex flex-col gap-3 cursor-pointer',
+                      'bg-pc-surface border border-pc-border rounded-[var(--radius-lg)]',
+                      'transition-colors hover:bg-[var(--pc-hover)] hover:border-pc-border-strong',
+                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-focus)]',
+                      'focus-visible:ring-offset-2 focus-visible:ring-offset-pc-base',
+                    ].join(' ')}
+                  >
+                    {body}
+                  </button>
+                ) : (
+                  <div
+                    key={integration.name}
+                    className="p-5 w-full text-left flex flex-col gap-3 bg-pc-surface border border-pc-border rounded-[var(--radius-lg)]"
+                  >
+                    {body}
                   </div>
                 );
               })}

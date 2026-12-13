@@ -77,26 +77,26 @@ cp target/release/zerooraclaw /usr/local/bin/zerooraclaw
 chmod +x /usr/local/bin/zerooraclaw
 zerooraclaw --version || true
 
-# -- 6. Initialize config (derived from canonical config.example.toml) --
+# -- 6. Initialize config --
 echo "--- Initializing config ---"
 export HOME=/home/opc
-CONFIG_DIR="/home/opc/.zerooraclaw"
+CONFIG_DIR="/home/opc/.zeroclaw"
 CONFIG_FILE="${CONFIG_DIR}/config.toml"
+ENV_FILE="/etc/zerooraclaw.env"
 mkdir -p "$CONFIG_DIR"
 chown opc:opc "$CONFIG_DIR"
 
-# Copy canonical config from cloned repo and customize for cloud deployment
-cp /opt/zerooraclaw/config/config.example.toml "$CONFIG_FILE"
-sed -i \
-    -e 's/^default_model = .*/default_model = "gemma3:270m"/' \
-    -e '/^\[gateway\]/,/^\[/{s/^host = "127\.0\.0\.1"/host = "[::]"/}' \
-    -e 's/^# allow_public_bind = true.*/allow_public_bind = true/' \
-    -e '/^# host = "\[::\]"/d' \
-    "$CONFIG_FILE"
-# Remove the example [oracle] section — will be appended based on deployment mode
-awk '/^# ── Oracle/{skip=1} /^# ── Memory/{skip=0} !skip' "$CONFIG_FILE" > "${CONFIG_FILE}.tmp"
-mv "${CONFIG_FILE}.tmp" "$CONFIG_FILE"
-chown opc:opc "$CONFIG_FILE"
+# Oracle AI Database is the memory backend; the connection entry is appended
+# below once the deployment mode is known.
+cat > "$CONFIG_FILE" <<'TOMLEOF'
+[memory]
+backend = "oracle"
+TOMLEOF
+
+# The database password never lands in config.toml: the service reads it from
+# a root-owned environment file at connect time.
+install -m 600 /dev/null "$ENV_FILE"
+printf 'ZEROORACLAW_ORACLE_PASSWORD=%s\n' "$ORACLE_PWD" > "$ENV_FILE"
 
 # -- 7. Oracle Database Setup --
 echo "--- Setting up Oracle Database (mode: $ORACLE_MODE) ---"
@@ -147,13 +147,12 @@ SQL
   # Append Oracle config for freepdb mode
   cat >> "$CONFIG_FILE" <<TOMLEOF
 
-[oracle]
+[storage.oracle.default]
 mode = "freepdb"
 host = "localhost"
 port = 1521
 service = "FREEPDB1"
 user = "zerooraclaw"
-password = "${ORACLE_PWD}"
 onnx_model = "ALL_MINILM_L12_V2"
 agent_id = "default"
 max_connections = 5
@@ -171,12 +170,11 @@ elif [ "$ORACLE_MODE" = "adb" ]; then
 
   cat >> "$CONFIG_FILE" <<TOMLEOF
 
-[oracle]
+[storage.oracle.default]
 mode = "adb"
 wallet_path = "${WALLET_DIR:-}"
-service = "${ADB_DSN}"
+dsn = "${ADB_DSN}"
 user = "zerooraclaw"
-password = "${ORACLE_PWD}"
 onnx_model = "ALL_MINILM_L12_V2"
 agent_id = "default"
 max_connections = 5
@@ -187,11 +185,9 @@ chown opc:opc "$CONFIG_FILE"
 
 # -- 8. Initialize Oracle schema --
 echo "--- Running setup-oracle ---"
-sudo -u opc bash -c 'export ORACLE_HOME=/usr/lib/oracle/23/client64 && export LD_LIBRARY_PATH=$ORACLE_HOME/lib && /usr/local/bin/zerooraclaw setup-oracle'
+sudo -u opc env "ZEROORACLAW_ORACLE_PASSWORD=${ORACLE_PWD}" bash -c 'export ORACLE_HOME=/usr/lib/oracle/23/client64 && export LD_LIBRARY_PATH=$ORACLE_HOME/lib && /usr/local/bin/zerooraclaw setup-oracle'
 
-# -- 9. Run onboard --
-echo "--- Running onboard ---"
-sudo -u opc bash -c 'export ORACLE_HOME=/usr/lib/oracle/23/client64 && export LD_LIBRARY_PATH=$ORACLE_HOME/lib && /usr/local/bin/zerooraclaw onboard' <<< "n" || true
+# -- 9. Agent creation is interactive: run `zerooraclaw quickstart` as opc after boot.
 
 # Wait for background Ollama model pull to complete
 echo "--- Waiting for Ollama model pull to finish ---"
@@ -211,6 +207,7 @@ User=opc
 Environment=HOME=/home/opc
 Environment=ORACLE_HOME=/usr/lib/oracle/23/client64
 Environment=LD_LIBRARY_PATH=/usr/lib/oracle/23/client64/lib
+EnvironmentFile=/etc/zerooraclaw.env
 ExecStart=/usr/local/bin/zerooraclaw gateway
 Restart=on-failure
 RestartSec=10

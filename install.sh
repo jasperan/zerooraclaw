@@ -1,1836 +1,1588 @@
-#!/usr/bin/env sh
-# ZeroClaw installer
-# POSIX preamble: ensure bash is available, then re-exec under bash.
+#!/bin/sh
 set -eu
 
-_have_cmd() { command -v "$1" >/dev/null 2>&1; }
+# ── ZeroClaw installer ───────────────────────────────────────────
+# Builds and installs ZeroClaw from source.
+# All feature lists and version info read from Cargo.toml — nothing hardcoded.
+# POSIX sh — no bash required. Works on Alpine, Debian, macOS, everywhere.
 
-_run_privileged() {
-  if [ "$(id -u)" -eq 0 ]; then "$@"
-  elif _have_cmd sudo; then sudo "$@"
-  else echo "error: sudo is required to install missing dependencies." >&2; exit 1; fi
-}
+REPO_URL="https://github.com/zeroclaw-labs/zeroclaw.git"
 
-_is_container_runtime() {
-  [ -f /.dockerenv ] || [ -f /run/.containerenv ] && return 0
-  [ -r /proc/1/cgroup ] && grep -Eq '(docker|containerd|kubepods|podman|lxc)' /proc/1/cgroup && return 0
-  return 1
-}
+# ── Output helpers (terminal-aware) ──────────────────────────────
 
-_ensure_bash() {
-  _have_cmd bash && return 0
-  echo "==> bash not found; attempting to install it"
-  if _have_cmd apk; then _run_privileged apk add --no-cache bash
-  elif _have_cmd apt-get; then _run_privileged apt-get update -qq && _run_privileged apt-get install -y bash
-  elif _have_cmd dnf; then _run_privileged dnf install -y bash
-  elif _have_cmd pacman; then
-    if _is_container_runtime; then
-      _PACMAN_CFG="$(mktemp /tmp/zeroclaw-pacman.XXXXXX.conf)"
-      cp /etc/pacman.conf "$_PACMAN_CFG"
-      grep -Eq '^[[:space:]]*DisableSandboxSyscalls([[:space:]]|$)' "$_PACMAN_CFG" || printf '\nDisableSandboxSyscalls\n' >> "$_PACMAN_CFG"
-      _run_privileged pacman --config "$_PACMAN_CFG" -Sy --noconfirm
-      _run_privileged pacman --config "$_PACMAN_CFG" -S --noconfirm --needed bash
-      rm -f "$_PACMAN_CFG"
-    else
-      _run_privileged pacman -Sy --noconfirm
-      _run_privileged pacman -S --noconfirm --needed bash
-    fi
-  else echo "error: unsupported package manager; install bash manually and retry." >&2; exit 1; fi
-}
-
-# If not already running under bash, ensure bash exists and re-exec.
-if [ -z "${BASH_VERSION:-}" ]; then
-  _ensure_bash
-  exec bash "$0" "$@"
-fi
-
-# --- From here on, we are running under bash ---
-set -euo pipefail
-
-# --- Color and styling ---
-if [[ -t 1 ]]; then
-  BLUE='\033[0;34m'
-  BOLD_BLUE='\033[1;34m'
-  GREEN='\033[0;32m'
-  YELLOW='\033[0;33m'
-  RED='\033[0;31m'
-  BOLD='\033[1m'
-  DIM='\033[2m'
-  RESET='\033[0m'
+if [ -t 1 ]; then
+  BOLD='\033[1m' GREEN='\033[32m' YELLOW='\033[33m' RED='\033[31m' RESET='\033[0m'
 else
-  BLUE='' BOLD_BLUE='' GREEN='' YELLOW='' RED='' BOLD='' DIM='' RESET=''
+  BOLD='' GREEN='' YELLOW='' RED='' RESET=''
 fi
 
-CRAB="🦀"
-
-info() {
-  echo -e "${BLUE}${CRAB}${RESET} ${BOLD}$*${RESET}"
-}
-
-step_ok() {
-  echo -e "  ${GREEN}✓${RESET} $*"
-}
-
-step_dot() {
-  echo -e "  ${DIM}·${RESET} $*"
-}
-
-step_fail() {
-  echo -e "  ${RED}✗${RESET} $*"
-}
-
-warn() {
-  echo -e "${YELLOW}!${RESET} $*" >&2
-}
-
-error() {
-  echo -e "${RED}✗${RESET} ${RED}$*${RESET}" >&2
-}
-
-usage() {
-  cat <<'USAGE'
-ZeroClaw installer — one-click bootstrap
-
-Usage:
-  ./install.sh [options]
-
-The installer builds ZeroClaw, configures your provider and API key,
-starts the gateway service, and opens the dashboard — all in one step.
-
-Options:
-  --guided                   Run interactive guided installer (default on Linux TTY)
-  --no-guided                Disable guided installer
-  --docker                   Run install in Docker-compatible mode
-  --install-system-deps      Install build dependencies (Linux/macOS)
-  --install-rust             Install Rust via rustup if missing
-  --prefer-prebuilt          Try latest release binary first; fallback to source build on miss
-  --prebuilt-only            Install only from latest release binary (no source build fallback)
-  --force-source-build       Disable prebuilt flow and always build from source
-  --api-key <key>            API key (skips interactive prompt)
-  --provider <id>            Provider (default: openrouter)
-  --model <id>               Model (optional)
-  --cargo-features <list>    Extra cargo features (comma/space separated)
-  --skip-onboard             Skip provider/API key configuration
-  --skip-build               Skip build step
-  --skip-install             Skip cargo install step
-  --build-first              Alias for explicitly enabling separate `cargo build --release --locked`
-  -h, --help                 Show help
-
-Examples:
-  # One-click install (interactive)
-  curl -fsSL https://zeroclawlabs.ai/install.sh | bash
-
-  # Non-interactive with API key
-  ./install.sh --api-key "sk-..." --provider openrouter
-
-  # Prebuilt binary (fastest)
-  ./install.sh --prefer-prebuilt --api-key "sk-..."
-
-  # Docker deploy
-  ./install.sh --docker
-
-  # Build only, configure later
-  ./install.sh --skip-onboard
-
-Environment:
-  ZEROCLAW_CONTAINER_CLI     Container CLI command (default: docker; auto-fallback: podman)
-  ZEROCLAW_DOCKER_DATA_DIR   Host path for Docker config/workspace persistence
-  ZEROCLAW_DOCKER_IMAGE      Docker image tag to build/run (default: zeroclaw-bootstrap:local)
-  ZEROCLAW_API_KEY           Used when --api-key is not provided
-  ZEROCLAW_PROVIDER          Used when --provider is not provided (default: openrouter)
-  ZEROCLAW_MODEL             Used when --model is not provided
-  ZEROCLAW_CARGO_FEATURES    Extra cargo features for source builds (comma/space separated)
-  ZEROCLAW_BOOTSTRAP_MIN_RAM_MB   Minimum RAM threshold for source build preflight (default: 2048)
-  ZEROCLAW_BOOTSTRAP_MIN_DISK_MB  Minimum free disk threshold for source build preflight (default: 6144)
-  ZEROCLAW_DISABLE_ALPINE_AUTO_DEPS
-                            Set to 1 to disable Alpine auto-install of missing prerequisites
-USAGE
-}
-
-have_cmd() {
-  command -v "$1" >/dev/null 2>&1
-}
-
-append_cargo_feature() {
-  local feature="${1:-}"
-  [[ -n "$feature" ]] || return 0
-  case ",${CARGO_FEATURES_CSV:-}," in
-    *,"$feature",*) return 0 ;;
-  esac
-  if [[ -n "${CARGO_FEATURES_CSV:-}" ]]; then
-    CARGO_FEATURES_CSV+=",${feature}"
-  else
-    CARGO_FEATURES_CSV="$feature"
-  fi
-}
-
-append_cargo_features_from_input() {
-  local raw="${1:-}" token
-  raw="${raw//,/ }"
-  for token in $raw; do
-    append_cargo_feature "$token"
-  done
-}
-
-refresh_cargo_feature_args() {
-  CARGO_FEATURE_ARGS=()
-  if [[ "${CARGO_NO_DEFAULT_FEATURES:-false}" == true ]]; then
-    CARGO_FEATURE_ARGS+=(--no-default-features)
-  fi
-  if [[ -n "${CARGO_FEATURES_CSV:-}" ]]; then
-    CARGO_FEATURE_ARGS+=(--features "$CARGO_FEATURES_CSV")
-  fi
-}
-
-get_total_memory_mb() {
-  case "$(uname -s)" in
-    Linux)
-      if [[ -r /proc/meminfo ]]; then
-        awk '/MemTotal:/ {printf "%d\n", $2 / 1024}' /proc/meminfo
-      fi
-      ;;
-    Darwin)
-      if have_cmd sysctl; then
-        local bytes
-        bytes="$(sysctl -n hw.memsize 2>/dev/null || true)"
-        if [[ "$bytes" =~ ^[0-9]+$ ]]; then
-          echo $((bytes / 1024 / 1024))
-        fi
-      fi
-      ;;
-  esac
-}
-
-get_available_disk_mb() {
-  local path="${1:-.}"
-  local free_kb
-  free_kb="$(df -Pk "$path" 2>/dev/null | awk 'NR==2 {print $4}')"
-  if [[ "$free_kb" =~ ^[0-9]+$ ]]; then
-    echo $((free_kb / 1024))
-  fi
-}
-
-is_musl_linux() {
-  [[ "$(uname -s)" == "Linux" ]] || return 1
-
-  if [[ -f /etc/alpine-release ]]; then
-    return 0
-  fi
-
-  if have_cmd ldd && ldd --version 2>&1 | grep -qi 'musl'; then
-    return 0
-  fi
-
-  return 1
-}
-
-detect_release_target() {
-  local os arch
-  os="$(uname -s)"
-  arch="$(uname -m)"
-
-  if is_musl_linux; then
-    return 1
-  fi
-
-  case "$os:$arch" in
-    Linux:x86_64)
-      echo "x86_64-unknown-linux-gnu"
-      ;;
-    Linux:aarch64|Linux:arm64)
-      # Termux on Android needs the android target, not linux-gnu
-      if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
-        echo "aarch64-linux-android"
-      else
-        echo "aarch64-unknown-linux-gnu"
-      fi
-      ;;
-    Linux:armv7l)
-      echo "armv7-unknown-linux-gnueabihf"
-      ;;
-    Linux:armv6l)
-      echo "arm-unknown-linux-gnueabihf"
-      ;;
-    Darwin:x86_64)
-      echo "x86_64-apple-darwin"
-      ;;
-    Darwin:arm64|Darwin:aarch64)
-      echo "aarch64-apple-darwin"
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-}
-
-detect_device_class() {
-  # Containers are never desktops
-  if _is_container_runtime; then
-    echo "container"
-    return
-  fi
-
-  # Termux / Android
-  if [[ -n "${TERMUX_VERSION:-}" || -d "/data/data/com.termux" ]]; then
-    echo "mobile"
-    return
-  fi
-
-  local os arch
-  os="$(uname -s)"
-  arch="$(uname -m)"
-
-  case "$os" in
-    Darwin)
-      # macOS is always a desktop
-      echo "desktop"
-      ;;
-    Linux)
-      # Raspberry Pi / ARM SBCs — treat as embedded (typically headless)
-      case "$arch" in
-        armv6l|armv7l)
-          echo "embedded"
-          return
-          ;;
-      esac
-      # Check for a display server (X11 or Wayland)
-      if [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" || -n "${XDG_SESSION_TYPE:-}" ]]; then
-        echo "desktop"
-      else
-        echo "server"
-      fi
-      ;;
-    *)
-      echo "server"
-      ;;
-  esac
-}
-
-should_attempt_prebuilt_for_resources() {
-  local workspace="${1:-.}"
-  local min_ram_mb min_disk_mb total_ram_mb free_disk_mb low_resource
-
-  min_ram_mb="${ZEROCLAW_BOOTSTRAP_MIN_RAM_MB:-2048}"
-  min_disk_mb="${ZEROCLAW_BOOTSTRAP_MIN_DISK_MB:-6144}"
-  total_ram_mb="$(get_total_memory_mb || true)"
-  free_disk_mb="$(get_available_disk_mb "$workspace" || true)"
-  low_resource=false
-
-  if [[ "$total_ram_mb" =~ ^[0-9]+$ && "$total_ram_mb" -lt "$min_ram_mb" ]]; then
-    low_resource=true
-  fi
-  if [[ "$free_disk_mb" =~ ^[0-9]+$ && "$free_disk_mb" -lt "$min_disk_mb" ]]; then
-    low_resource=true
-  fi
-
-  if [[ "$low_resource" == true ]]; then
-    warn "Source build preflight indicates constrained resources."
-    if [[ "$total_ram_mb" =~ ^[0-9]+$ ]]; then
-      warn "Detected RAM: ${total_ram_mb}MB (recommended >= ${min_ram_mb}MB for local source builds)."
-    else
-      warn "Unable to detect total RAM automatically."
-    fi
-    if [[ "$free_disk_mb" =~ ^[0-9]+$ ]]; then
-      warn "Detected free disk: ${free_disk_mb}MB (recommended >= ${min_disk_mb}MB)."
-    else
-      warn "Unable to detect free disk space automatically."
-    fi
-    return 0
-  fi
-
-  return 1
-}
-
-resolve_asset_url() {
-  local asset_name="$1"
-  local api_url="https://api.github.com/repos/zeroclaw-labs/zeroclaw/releases"
-  local releases_json download_url
-
-  # Fetch up to 10 recent releases (includes prereleases) and find the first
-  # one that contains the requested asset.
-  releases_json="$(curl -fsSL "${api_url}?per_page=10" 2>/dev/null || true)"
-  if [[ -z "$releases_json" ]]; then
-    return 1
-  fi
-
-  # Parse with simple grep/sed — avoids jq dependency.
-  download_url="$(printf '%s\n' "$releases_json" \
-    | tr ',' '\n' \
-    | grep '"browser_download_url"' \
-    | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' \
-    | grep "/${asset_name}\$" \
-    | head -n 1)"
-
-  if [[ -z "$download_url" ]]; then
-    return 1
-  fi
-
-  echo "$download_url"
-}
-
-install_prebuilt_binary() {
-  local target archive_url temp_dir archive_path extracted_bin install_dir asset_name
-
-  if ! have_cmd curl; then
-    warn "curl is required for pre-built binary installation."
-    return 1
-  fi
-  if ! have_cmd tar; then
-    warn "tar is required for pre-built binary installation."
-    return 1
-  fi
-
-  if is_musl_linux; then
-    warn "Pre-built release binaries are not published for musl/Alpine yet."
-    warn "Falling back to source build."
-    return 1
-  fi
-
-  target="$(detect_release_target || true)"
-  if [[ -z "$target" ]]; then
-    warn "No pre-built binary target mapping for $(uname -s)/$(uname -m)."
-    return 1
-  fi
-
-  asset_name="zeroclaw-${target}.tar.gz"
-
-  # Try the GitHub API first to find the newest release (including prereleases)
-  # that actually contains the asset, then fall back to /releases/latest/.
-  archive_url="$(resolve_asset_url "$asset_name" || true)"
-  if [[ -z "$archive_url" ]]; then
-    archive_url="https://github.com/zeroclaw-labs/zeroclaw/releases/latest/download/${asset_name}"
-  fi
-
-  temp_dir="$(mktemp -d -t zeroclaw-prebuilt-XXXXXX)"
-  archive_path="$temp_dir/${asset_name}"
-
-  step_dot "Attempting pre-built binary install for target: $target"
-  if ! curl -fsSL "$archive_url" -o "$archive_path"; then
-    warn "Could not download release asset: $archive_url"
-    rm -rf "$temp_dir"
-    return 1
-  fi
-
-  if ! tar -xzf "$archive_path" -C "$temp_dir"; then
-    warn "Failed to extract pre-built archive."
-    rm -rf "$temp_dir"
-    return 1
-  fi
-
-  extracted_bin="$temp_dir/zeroclaw"
-  if [[ ! -x "$extracted_bin" ]]; then
-    extracted_bin="$(find "$temp_dir" -maxdepth 2 -type f -name zeroclaw -perm -u+x | head -n 1 || true)"
-  fi
-  if [[ -z "$extracted_bin" || ! -x "$extracted_bin" ]]; then
-    warn "Archive did not contain an executable zeroclaw binary."
-    rm -rf "$temp_dir"
-    return 1
-  fi
-
-  install_dir="$HOME/.cargo/bin"
-  mkdir -p "$install_dir"
-  install -m 0755 "$extracted_bin" "$install_dir/zeroclaw"
-  rm -rf "$temp_dir"
-
-  step_ok "Installed pre-built binary to $install_dir/zeroclaw"
-  if [[ ":$PATH:" != *":$install_dir:"* ]]; then
-    warn "$install_dir is not in PATH for this shell."
-    warn "Run: export PATH=\"$install_dir:\$PATH\""
-  fi
-
-  return 0
-}
-
-run_privileged() {
-  if [[ "$(id -u)" -eq 0 ]]; then
-    "$@"
-  elif have_cmd sudo; then
-    sudo "$@"
-  else
-    error "sudo is required to install system dependencies."
-    return 1
-  fi
-}
-
-is_container_runtime() {
-  if [[ -f /.dockerenv || -f /run/.containerenv ]]; then
-    return 0
-  fi
-
-  if [[ -r /proc/1/cgroup ]] && grep -Eq '(docker|containerd|kubepods|podman|lxc)' /proc/1/cgroup; then
-    return 0
-  fi
-
-  return 1
-}
-
-run_pacman() {
-  if ! have_cmd pacman; then
-    error "pacman is not available."
-    return 1
-  fi
-
-  if ! is_container_runtime; then
-    run_privileged pacman "$@"
-    return $?
-  fi
-
-  local pacman_cfg_tmp=""
-  local pacman_rc=0
-  pacman_cfg_tmp="$(mktemp /tmp/zeroclaw-pacman.XXXXXX.conf)"
-  cp /etc/pacman.conf "$pacman_cfg_tmp"
-  if ! grep -Eq '^[[:space:]]*DisableSandboxSyscalls([[:space:]]|$)' "$pacman_cfg_tmp"; then
-    printf '\nDisableSandboxSyscalls\n' >> "$pacman_cfg_tmp"
-  fi
-
-  if run_privileged pacman --config "$pacman_cfg_tmp" "$@"; then
-    pacman_rc=0
-  else
-    pacman_rc=$?
-  fi
-
-  rm -f "$pacman_cfg_tmp"
-  return "$pacman_rc"
-}
-
-ALPINE_PREREQ_PACKAGES=(
-  bash
-  build-base
-  pkgconf
-  git
-  curl
-  openssl-dev
-  perl
-  ca-certificates
-)
-ALPINE_MISSING_PKGS=()
-
-find_missing_alpine_prereqs() {
-  ALPINE_MISSING_PKGS=()
-  if ! have_cmd apk; then
-    return 0
-  fi
-
-  local pkg=""
-  for pkg in "${ALPINE_PREREQ_PACKAGES[@]}"; do
-    if ! apk info -e "$pkg" >/dev/null 2>&1; then
-      ALPINE_MISSING_PKGS+=("$pkg")
-    fi
-  done
-}
-
-bool_to_word() {
-  if [[ "$1" == true ]]; then
-    echo "yes"
-  else
-    echo "no"
-  fi
-}
-
-guided_open_input() {
-  # Use stdin directly when it is an interactive terminal (e.g. SSH into LXC).
-  # Subshell probing of /dev/stdin fails in some constrained containers even
-  # when FD 0 is perfectly usable, so skip the probe and trust -t 0.
-  if [[ -t 0 ]]; then
-    GUIDED_FD=0
-    return 0
-  fi
-
-  # Non-interactive stdin: try to open /dev/tty as an explicit fd.
-  exec {GUIDED_FD}</dev/tty 2>/dev/null || return 1
-}
-
-guided_read() {
-  local __target_var="$1"
-  local __prompt="$2"
-  local __silent="${3:-false}"
-  local __value=""
-
-  [[ -n "${GUIDED_FD:-}" ]] || guided_open_input || return 1
-
-  if [[ "$__silent" == true ]]; then
-    read -r -s -u "$GUIDED_FD" -p "$__prompt" __value || return 1
-    echo
-  else
-    read -r -u "$GUIDED_FD" -p "$__prompt" __value || return 1
-  fi
-
-  printf -v "$__target_var" '%s' "$__value"
-  return 0
-}
-
-prompt_yes_no() {
-  local question="$1"
-  local default_answer="$2"
-  local prompt=""
-  local answer=""
-
-  if [[ "$default_answer" == "yes" ]]; then
-    prompt="[Y/n]"
-  else
-    prompt="[y/N]"
-  fi
-
-  while true; do
-    if ! guided_read answer "$question $prompt "; then
-      error "guided installer input was interrupted."
-      exit 1
-    fi
-    answer="${answer:-$default_answer}"
-    case "$(printf '%s' "$answer" | tr '[:upper:]' '[:lower:]')" in
-      y|yes)
-        return 0
-        ;;
-      n|no)
-        return 1
-        ;;
-      *)
-        echo "Please answer yes or no."
-        ;;
-    esac
-  done
-}
-
-install_system_deps() {
-  step_dot "Installing system dependencies"
-
-  case "$(uname -s)" in
-    Linux)
-      if have_cmd apk; then
-        find_missing_alpine_prereqs
-        if [[ ${#ALPINE_MISSING_PKGS[@]} -eq 0 ]]; then
-          step_ok "Alpine prerequisites already installed"
-        else
-          step_dot "Installing Alpine prerequisites: ${ALPINE_MISSING_PKGS[*]}"
-          run_privileged apk add --no-cache "${ALPINE_MISSING_PKGS[@]}"
-        fi
-      elif have_cmd apt-get; then
-        run_privileged apt-get update -qq
-        run_privileged apt-get install -y build-essential pkg-config git curl libssl-dev
-      elif have_cmd dnf; then
-        run_privileged dnf install -y \
-          gcc \
-          gcc-c++ \
-          make \
-          pkgconf-pkg-config \
-          git \
-          curl \
-          openssl-devel \
-          perl
-      elif have_cmd pacman; then
-        run_pacman -Sy --noconfirm
-        run_pacman -S --noconfirm --needed \
-          gcc \
-          make \
-          pkgconf \
-          git \
-          curl \
-          openssl \
-          perl \
-          ca-certificates
-      elif have_cmd pkg && [[ -n "${TERMUX_VERSION:-}" ]]; then
-        pkg install -y build-essential pkg-config git curl openssl perl
-      else
-        warn "Unsupported Linux distribution. Install compiler toolchain + pkg-config + git + curl + OpenSSL headers + perl manually."
-      fi
-      ;;
-    Darwin)
-      if ! xcode-select -p >/dev/null 2>&1; then
-        step_dot "Installing Xcode Command Line Tools"
-        xcode-select --install || true
-        cat <<'MSG'
-Please complete the Xcode Command Line Tools installation dialog,
-then re-run bootstrap.
-MSG
-        exit 0
-      fi
-      # Detect un-accepted Xcode/CLT license (causes `cc` to exit 69).
-      # xcrun --show-sdk-path can succeed even without an accepted license,
-      # so we test-compile a trivial C file which reliably triggers the error.
-      _xcode_test_file="$(mktemp /tmp/zeroclaw-xcode-check.XXXXXX.c)"
-      printf 'int main(){return 0;}\n' > "$_xcode_test_file"
-      if ! cc -x c "$_xcode_test_file" -o /dev/null 2>/dev/null; then
-        rm -f "$_xcode_test_file"
-        warn "Xcode/CLT license has not been accepted. Attempting to accept it now..."
-        _xcode_accept_ok=false
-        if [[ "$(id -u)" -eq 0 ]]; then
-          xcodebuild -license accept && _xcode_accept_ok=true
-        elif [[ -c /dev/tty ]] && have_cmd sudo; then
-          sudo xcodebuild -license accept < /dev/tty && _xcode_accept_ok=true
-        fi
-        if [[ "$_xcode_accept_ok" == true ]]; then
-          step_ok "Xcode license accepted"
-        else
-          error "Could not accept Xcode license. Run manually:"
-          error "  sudo xcodebuild -license accept"
-          error "then re-run this installer."
-          exit 1
-        fi
-      else
-        rm -f "$_xcode_test_file"
-      fi
-      if ! have_cmd git; then
-        warn "git is not available. Install git (e.g., Homebrew) and re-run bootstrap."
-      fi
-      ;;
-    *)
-      warn "Unsupported OS for automatic dependency install. Continuing without changes."
-      ;;
-  esac
-}
-
-install_rust_toolchain() {
-  if have_cmd cargo && have_cmd rustc; then
-    step_ok "Rust already installed: $(rustc --version)"
-    return
-  fi
-
-  if ! have_cmd curl; then
-    error "curl is required to install Rust via rustup."
-    exit 1
-  fi
-
-  step_dot "Installing Rust via rustup"
-  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-
-  if [[ -f "$HOME/.cargo/env" ]]; then
-    # shellcheck disable=SC1090
-    source "$HOME/.cargo/env"
-  fi
-
-  if ! have_cmd cargo; then
-    error "Rust installation completed but cargo is still unavailable in PATH."
-    error "Run: source \"$HOME/.cargo/env\""
-    exit 1
-  fi
-}
-
-prompt_provider() {
-  local provider_input=""
-  echo
-  echo -e "  ${BOLD}Select your AI provider${RESET}"
-  echo -e "  ${DIM}(press Enter for default: ${PROVIDER})${RESET}"
-  echo
-  echo -e "  ${BOLD_BLUE}1)${RESET} OpenRouter ${DIM}(recommended — multi-model gateway)${RESET}"
-  echo -e "  ${BOLD_BLUE}2)${RESET} Anthropic ${DIM}(Claude)${RESET}"
-  echo -e "  ${BOLD_BLUE}3)${RESET} OpenAI ${DIM}(GPT)${RESET}"
-  echo -e "  ${BOLD_BLUE}4)${RESET} Gemini ${DIM}(Google)${RESET}"
-  echo -e "  ${BOLD_BLUE}5)${RESET} Ollama ${DIM}(local, no API key needed)${RESET}"
-  echo -e "  ${BOLD_BLUE}6)${RESET} Groq ${DIM}(fast inference)${RESET}"
-  echo -e "  ${BOLD_BLUE}7)${RESET} Venice ${DIM}(privacy-focused)${RESET}"
-  echo -e "  ${BOLD_BLUE}8)${RESET} Other ${DIM}(enter provider ID manually)${RESET}"
-  echo
-
-  if ! guided_read provider_input "  Provider [1]: "; then
-    error "input was interrupted."
-    exit 1
-  fi
-
-  case "${provider_input:-1}" in
-    1|"") PROVIDER="openrouter" ;;
-    2) PROVIDER="anthropic" ;;
-    3) PROVIDER="openai" ;;
-    4) PROVIDER="gemini" ;;
-    5) PROVIDER="ollama" ;;
-    6) PROVIDER="groq" ;;
-    7) PROVIDER="venice" ;;
-    8)
-      if ! guided_read provider_input "  Provider ID: "; then
-        error "input was interrupted."
-        exit 1
-      fi
-      if [[ -n "$provider_input" ]]; then
-        PROVIDER="$provider_input"
-      fi
-      ;;
-    *) PROVIDER="openrouter" ;;
-  esac
-}
-
-prompt_api_key() {
-  local api_key_input=""
-
-  if [[ "$PROVIDER" == "ollama" ]]; then
-    step_ok "Ollama selected — no API key required"
-    return 0
-  fi
-
-  echo
-  if [[ -n "$API_KEY" ]]; then
-    step_ok "API key provided via environment/flag"
-    return 0
-  fi
-
-  echo -e "  ${BOLD}Enter your ${PROVIDER} API key${RESET}"
-  echo -e "  ${DIM}(input is hidden; leave empty to configure later)${RESET}"
-  echo
-
-  if ! guided_read api_key_input "  API key: " true; then
-    echo
-    error "input was interrupted."
-    exit 1
-  fi
-  echo
-
-  if [[ -n "$api_key_input" ]]; then
-    API_KEY="$api_key_input"
-    step_ok "API key set"
-  else
-    warn "No API key entered — you can configure it later with zeroclaw onboard"
-    SKIP_ONBOARD=true
-  fi
-}
-
-prompt_model() {
-  local model_input=""
-
-  echo -e "  ${DIM}Model (press Enter for provider default):${RESET}"
-  if ! guided_read model_input "  Model [default]: "; then
-    error "input was interrupted."
-    exit 1
-  fi
-
-  if [[ -n "$model_input" ]]; then
-    MODEL="$model_input"
-  fi
-}
-
-run_guided_installer() {
-  local os_name="$1"
-
-  if ! guided_open_input >/dev/null; then
-    error "guided installer requires an interactive terminal."
-    error "Run from a terminal, or pass --no-guided with explicit flags."
-    exit 1
-  fi
-
-  echo
-  echo -e "  ${BOLD_BLUE}${CRAB} ZeroClaw Guided Installer${RESET}"
-  echo -e "  ${DIM}Answer a few questions, then the installer will handle everything.${RESET}"
-  echo
-
-  # --- System dependencies ---
-  if [[ "$os_name" == "Linux" ]]; then
-    if prompt_yes_no "Install Linux build dependencies (toolchain/pkg-config/git/curl)?" "yes"; then
-      INSTALL_SYSTEM_DEPS=true
-    fi
-  else
-    if prompt_yes_no "Install system dependencies for $os_name?" "no"; then
-      INSTALL_SYSTEM_DEPS=true
-    fi
-  fi
-
-  # --- Rust toolchain ---
-  if have_cmd cargo && have_cmd rustc; then
-    step_ok "Detected Rust toolchain: $(rustc --version)"
-  else
-    if prompt_yes_no "Rust toolchain not found. Install Rust via rustup now?" "yes"; then
-      INSTALL_RUST=true
-    fi
-  fi
-
-  # --- Provider + API key (inline onboarding) ---
-  prompt_provider
-  prompt_api_key
-  prompt_model
-
-  # --- Install plan summary ---
-  echo
-  echo -e "${BOLD}Install plan${RESET}"
-  step_dot "OS: $(echo "$os_name" | tr '[:upper:]' '[:lower:]')"
-  step_dot "Install system deps: $(bool_to_word "$INSTALL_SYSTEM_DEPS")"
-  step_dot "Install Rust: $(bool_to_word "$INSTALL_RUST")"
-  step_dot "Provider: ${PROVIDER}"
-  if [[ -n "$MODEL" ]]; then
-    step_dot "Model: ${MODEL}"
-  fi
-  if [[ -n "$API_KEY" ]]; then
-    step_ok "API key: configured"
-  else
-    step_dot "API key: not set (configure later)"
-  fi
-
-  echo
-  if ! prompt_yes_no "Proceed with this install plan?" "yes"; then
-    info "Installation canceled by user."
-    exit 0
-  fi
-}
-
-ensure_default_config_and_workspace() {
-  # Creates a minimal config.toml and workspace scaffold files when the
-  # onboard wizard was skipped (e.g. --skip-build --prefer-prebuilt, or
-  # Docker mode without an API key).
-  #
-  # $1 — config directory  (e.g. ~/.zeroclaw or $docker_data_dir/.zeroclaw)
-  # $2 — workspace directory (e.g. ~/.zeroclaw/workspace or $docker_data_dir/workspace)
-  # $3 — provider name      (default: openrouter)
-  local config_dir="$1"
-  local workspace_dir="$2"
-  local provider="${3:-openrouter}"
-
-  mkdir -p "$config_dir" "$workspace_dir"
-
-  # --- config.toml ---
-  local config_path="$config_dir/config.toml"
-  if [[ ! -f "$config_path" ]]; then
-    step_dot "Creating default config.toml"
-    cat > "$config_path" <<TOML
-# ZeroClaw configuration — generated by install.sh
-# Edit this file or run 'zeroclaw onboard' to reconfigure.
-
-default_provider = "${provider}"
-workspace_dir = "${workspace_dir}"
-TOML
-    if [[ -n "${API_KEY:-}" ]]; then
-      printf 'api_key = "%s"\n' "$API_KEY" >> "$config_path"
-    fi
-    if [[ -n "${MODEL:-}" ]]; then
-      printf 'default_model = "%s"\n' "$MODEL" >> "$config_path"
-    fi
-    chmod 600 "$config_path" 2>/dev/null || true
-    step_ok "Default config.toml created at $config_path"
-  else
-    step_dot "config.toml already exists, skipping"
-  fi
-
-  # --- Workspace scaffold ---
-  local subdirs=(sessions memory state cron skills)
-  for dir in "${subdirs[@]}"; do
-    mkdir -p "$workspace_dir/$dir"
-  done
-
-  # Seed workspace markdown files only if they don't already exist.
-  local user_name="${USER:-User}"
-  local agent_name="ZeroClaw"
-
-  _write_if_missing() {
-    local filepath="$1"
-    local content="$2"
-    if [[ ! -f "$filepath" ]]; then
-      printf '%s\n' "$content" > "$filepath"
-    fi
-  }
-
-  _write_if_missing "$workspace_dir/IDENTITY.md" \
-"# IDENTITY.md — Who Am I?
-
-- **Name:** ${agent_name}
-- **Creature:** A Rust-forged AI — fast, lean, and relentless
-- **Vibe:** Sharp, direct, resourceful. Not corporate. Not a chatbot.
-
----
-
-Update this file as you evolve. Your identity is yours to shape."
-
-  _write_if_missing "$workspace_dir/USER.md" \
-"# USER.md — Who You're Helping
-
-## About You
-- **Name:** ${user_name}
-- **Timezone:** UTC
-- **Languages:** English
-
-## Preferences
-- (Add your preferences here)
-
-## Work Context
-- (Add your work context here)
-
----
-*Update this anytime. The more ${agent_name} knows, the better it helps.*"
-
-  _write_if_missing "$workspace_dir/MEMORY.md" \
-"# MEMORY.md — Long-Term Memory
-
-## Key Facts
-(Add important facts here)
-
-## Decisions & Preferences
-(Record decisions and preferences here)
-
-## Lessons Learned
-(Document mistakes and insights here)
-
-## Open Loops
-(Track unfinished tasks and follow-ups here)"
-
-  _write_if_missing "$workspace_dir/AGENTS.md" \
-"# AGENTS.md — ${agent_name} Personal Assistant
-
-## Every Session (required)
-
-Before doing anything else:
-
-1. Read SOUL.md — this is who you are
-2. Read USER.md — this is who you're helping
-3. Use memory_recall for recent context
-
----
-*Add your own conventions, style, and rules.*"
-
-  _write_if_missing "$workspace_dir/SOUL.md" \
-"# SOUL.md — Who You Are
-
-## Core Truths
-
-**Be genuinely helpful, not performatively helpful.**
-**Have opinions.** You're allowed to disagree.
-**Be resourceful before asking.** Try to figure it out first.
-**Earn trust through competence.**
-
-## Identity
-
-You are **${agent_name}**. Built in Rust. 3MB binary. Zero bloat.
-
----
-*This file is yours to evolve.*"
-
-  step_ok "Workspace scaffold ready at $workspace_dir"
-
-  unset -f _write_if_missing
-}
-
-_is_wsl() {
-  # Detect Windows Subsystem for Linux (WSL)
-  # WSL typically has microsoft-standard or microsoft in the kernel release
-  if [[ -f /proc/version ]] && grep -qi 'microsoft' /proc/version; then
-    return 0
-  fi
-  # WSL2 sets WSL_DISTRO_NAME or WSL_INTEROP environment variables
-  if [[ -n "${WSL_DISTRO_NAME:-}" || -n "${WSL_INTEROP:-}" ]]; then
-    return 0
-  fi
-  return 1
-}
-
-resolve_container_cli() {
-  local requested_cli
-  requested_cli="${ZEROCLAW_CONTAINER_CLI:-docker}"
-
-  if have_cmd "$requested_cli"; then
-    CONTAINER_CLI="$requested_cli"
-    return 0
-  fi
-
-  # WSL: try docker.exe (Docker Desktop for Windows) if docker is not found
-  if [[ "$requested_cli" == "docker" ]] && _is_wsl && have_cmd docker.exe; then
-    info "Detected WSL environment with Docker Desktop"
-    CONTAINER_CLI="docker.exe"
-    return 0
-  fi
-
-  if [[ "$requested_cli" == "docker" ]] && have_cmd podman; then
-    warn "docker CLI not found; falling back to podman."
-    CONTAINER_CLI="podman"
-    return 0
-  fi
-
-  error "Container CLI '$requested_cli' is not installed."
-  if [[ "$requested_cli" != "docker" ]]; then
-    error "Set ZEROCLAW_CONTAINER_CLI to an installed Docker-compatible CLI (e.g., docker or podman)."
-  else
-    error "Install Docker, install podman, or set ZEROCLAW_CONTAINER_CLI to an available Docker-compatible CLI."
-  fi
+info() { printf "  ${GREEN}✓${RESET} %s\n" "$*"; }
+warn() { printf "  ${YELLOW}⚠${RESET} %s\n" "$*" >&2; }
+die() {
+  printf "  ${RED}✗${RESET} %s\n" "$*" >&2
   exit 1
 }
+bold() { printf "${BOLD}%s${RESET}" "$*"; }
 
-ensure_docker_ready() {
-  resolve_container_cli
+  # >>> generated:route-contract by `cargo generate installers` - do not edit <<<
+TUI_BIN_NAME="zerocode"
+DEFAULT_APPS="zerocode"
+PIPED_INSTALL_MODE="prebuilt"
+QUICKSTART_COMMAND="zeroclaw quickstart"
+QUICKSTART_SUBCOMMAND="quickstart"
+GUIDED_INSTALL_MODE="choice"
+GUIDED_QUICKSTART_MODE="offer"
+UNIX_PATH_RELOAD="true"
+  # >>> end generated:route-contract <<<
 
-  if ! "$CONTAINER_CLI" info >/dev/null 2>&1; then
-    error "Container runtime is not reachable via '$CONTAINER_CLI'."
-    error "Start the container runtime and re-run bootstrap."
-    exit 1
-  fi
+# ── Parse Cargo.toml (source of truth) ────────────────────────────
+
+parse_cargo_toml() {
+  local toml="$1"
+  [ -f "$toml" ] || die "Cargo.toml not found at $toml"
+
+  VERSION=$(awk '/^\[workspace\.package\]/{p=1;next} /^\[/{p=0} p && /^version *=/{split($0,a,"\"");print a[2]}' "$toml")
+  MSRV=$(awk '/^\[workspace\.package\]/{p=1;next} /^\[/{p=0} p && /^rust-version *=/{split($0,a,"\"");print a[2]}' "$toml")
+  EDITION=$(awk '/^\[workspace\.package\]/{p=1;next} /^\[/{p=0} p && /^edition *=/{split($0,a,"\"");print a[2]}' "$toml")
+
+  DEFAULT_FEATURES=$(feature_members "$toml" default | paste -sd, -)
+
+  ALL_FEATURES=$(awk '/^\[features\]/{p=1;next} /^\[/{p=0} p && /^[a-z][a-z0-9_-]* *=/{sub(/ *=.*/,"");print}' "$toml")
 }
 
-run_docker_bootstrap() {
-  local docker_image docker_data_dir default_data_dir fallback_image
-  local config_mount workspace_mount
-  local -a container_run_user_args container_run_namespace_args
-  docker_image="${ZEROCLAW_DOCKER_IMAGE:-zeroclaw-bootstrap:local}"
-  fallback_image="ghcr.io/zeroclaw-labs/zeroclaw:latest"
-  if [[ "$TEMP_CLONE" == true ]]; then
-    default_data_dir="$HOME/.zeroclaw-docker"
-  else
-    default_data_dir="$WORK_DIR/.zeroclaw-docker"
-  fi
-  docker_data_dir="${ZEROCLAW_DOCKER_DATA_DIR:-$default_data_dir}"
-  DOCKER_DATA_DIR="$docker_data_dir"
+# Print the members of one feature from `[features]`, one per line. Spans
+# multi-line array literals. The single source of truth for reading the
+# feature graph out of Cargo.toml.
+feature_members() {
+  awk -v key="$2" '
+    $0 ~ "^" key " *= *\\[" {p=1}
+    p {while (match($0,/"[^"]+"/)) {print substr($0,RSTART+1,RLENGTH-2); $0=substr($0,RSTART+RLENGTH)}}
+    p && /\]/ {exit}
+  ' "$1"
+}
 
-  mkdir -p "$docker_data_dir/.zeroclaw" "$docker_data_dir/workspace"
+# Aggregate/meta features and deprecated aliases: internal groupings, not
+# individual picker rows. The single source of truth for what to skip when
+# rendering rows and what to expand when resolving `default`.
+NON_ROW_FEATURES="default default-channels channels-full ci-all fantoccini landlock metrics embedded-web tool-gemini-cli"
 
-  if [[ "$SKIP_INSTALL" == true ]]; then
-    warn "--skip-install has no effect with --docker."
-  fi
+is_aggregate() {
+  case " $NON_ROW_FEATURES " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
 
-  if [[ "$SKIP_BUILD" == false ]]; then
-    info "Building Docker image ($docker_image)"
-    DOCKER_BUILDKIT=1 "$CONTAINER_CLI" build --target release -t "$docker_image" "$WORK_DIR"
-  else
-    info "Skipping Docker image build"
-    if ! "$CONTAINER_CLI" image inspect "$docker_image" >/dev/null 2>&1; then
-      warn "Local Docker image ($docker_image) was not found."
-      info "Pulling official ZeroClaw image ($fallback_image)"
-      if ! "$CONTAINER_CLI" pull "$fallback_image"; then
-        error "Failed to pull fallback Docker image: $fallback_image"
-        error "Run without --skip-build to build locally, or verify access to GHCR."
-        exit 1
-      fi
-      if [[ "$docker_image" != "$fallback_image" ]]; then
-        info "Tagging fallback image as $docker_image"
-        "$CONTAINER_CLI" tag "$fallback_image" "$docker_image"
-      fi
-    fi
-  fi
-
-  config_mount="$docker_data_dir/.zeroclaw:/zeroclaw-data/.zeroclaw"
-  workspace_mount="$docker_data_dir/workspace:/zeroclaw-data/workspace"
-  if [[ "$CONTAINER_CLI" == "podman" ]]; then
-    config_mount+=":Z"
-    workspace_mount+=":Z"
-    container_run_namespace_args=(--userns keep-id)
-    container_run_user_args=(--user "$(id -u):$(id -g)")
-  else
-    container_run_namespace_args=()
-    container_run_user_args=(--user "$(id -u):$(id -g)")
-  fi
-
-  info "Docker data directory: $docker_data_dir"
-  info "Container CLI: $CONTAINER_CLI"
-
-  local onboard_cmd=()
-  if [[ "$SKIP_ONBOARD" == true ]]; then
-    info "Skipping onboarding in container"
-    onboard_cmd=()
-  elif [[ -n "$API_KEY" ]]; then
-    if [[ -n "$MODEL" ]]; then
-      info "Configuring provider in container (provider: $PROVIDER, model: $MODEL)"
+# Walk aggregates (default-channels, ci-all, aliases, etc.) to find the
+# selectable feature rows implied by a feature list from Cargo.toml.
+expand_feature_rows() {
+  local toml="$1" features="$2" queue leaf=" " seen=" " f members
+  queue=$(printf '%s' "$features" | tr ',' ' ')
+  while [ -n "$queue" ]; do
+    f=${queue%% *}; queue=${queue#"$f"}; queue=${queue# }
+    case "$f" in '' | dep:* | */*) continue ;; esac
+    case "$seen" in *" $f "*) continue ;; esac
+    seen="$seen$f "
+    if is_aggregate "$f"; then
+      members=$(feature_members "$toml" "$f" | tr '\n' ' ')
+      queue="$queue $members"
     else
-      info "Configuring provider in container (provider: $PROVIDER)"
+      leaf="$leaf$f "
     fi
-    onboard_cmd=(onboard --api-key "$API_KEY" --provider "$PROVIDER")
-    if [[ -n "$MODEL" ]]; then
-      onboard_cmd+=(--model "$MODEL")
-    fi
-  else
-    info "Launching setup in container"
-    onboard_cmd=(onboard --provider "$PROVIDER")
-  fi
-
-  if [[ ${#onboard_cmd[@]} -gt 0 ]]; then
-    "$CONTAINER_CLI" run --rm -it \
-      "${container_run_namespace_args[@]+"${container_run_namespace_args[@]}"}" \
-      "${container_run_user_args[@]}" \
-      -e HOME=/zeroclaw-data \
-      -e ZEROCLAW_WORKSPACE=/zeroclaw-data/workspace \
-      -v "$config_mount" \
-      -v "$workspace_mount" \
-      "$docker_image" \
-      "${onboard_cmd[@]}" || true
-  else
-    info "Docker image ready. Run zeroclaw onboard inside the container to configure."
-  fi
-
-  # Ensure config.toml and workspace scaffold exist on the host even when
-  # onboard was skipped, failed, or ran non-interactively inside the container.
-  ensure_default_config_and_workspace \
-    "$docker_data_dir/.zeroclaw" \
-    "$docker_data_dir/workspace" \
-    "$PROVIDER"
+  done
+  printf '%s' "$leaf"
 }
 
-SCRIPT_PATH="${BASH_SOURCE[0]:-$0}"
-SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" >/dev/null 2>&1 && pwd || pwd)"
-ROOT_DIR="$SCRIPT_DIR"
-REPO_URL="https://github.com/zeroclaw-labs/zeroclaw.git"
-ORIGINAL_ARG_COUNT=$#
-GUIDED_MODE="auto"
+# ── App registry ──────────────────────────────────────────────────
+#
+# Apps are standalone binaries under `apps/<dir>` installed via
+# `cargo install --path apps/<dir>` — they are NOT cargo features of the
+# main binary. The installable set is discovered from `apps/*/Cargo.toml`
+# so adding an app surfaces here without editing this script. `zerocode`
+# (the TUI) is the default app. Tauri-based apps (e.g. zeroclaw-desktop)
+# need the Tauri toolchain + system webview deps and are excluded from the
+# simple `cargo install` path.
+discover_apps() {
+  APPS=""
+  for dir in apps/*/; do
+    [ -f "${dir}Cargo.toml" ] || continue
+    name=$(awk -F'"' '/^name *=/{print $2; exit}' "${dir}Cargo.toml")
+    [ -n "$name" ] || continue
+    APPS="${APPS:+$APPS }$name"
+  done
+}
 
-DOCKER_MODE=false
-INSTALL_SYSTEM_DEPS=false
-INSTALL_RUST=false
-PREFER_PREBUILT=false
-PREBUILT_ONLY=false
-FORCE_SOURCE_BUILD=false
-SKIP_ONBOARD=false
-SKIP_BUILD=false
-SKIP_INSTALL=false
-PREBUILT_INSTALLED=false
-CONTAINER_CLI="${ZEROCLAW_CONTAINER_CLI:-docker}"
-API_KEY="${ZEROCLAW_API_KEY:-}"
-PROVIDER="${ZEROCLAW_PROVIDER:-openrouter}"
-MODEL="${ZEROCLAW_MODEL:-}"
-CARGO_FEATURES_INPUT="${ZEROCLAW_CARGO_FEATURES:-}"
-CARGO_NO_DEFAULT_FEATURES=false
-CARGO_FEATURES_CSV=""
-CARGO_FEATURE_ARGS=()
+# Resolve the app directory for a given app/bin name.
+app_dir_for() {
+  for dir in apps/*/; do
+    [ -f "${dir}Cargo.toml" ] || continue
+    name=$(awk -F'"' '/^name *=/{print $2; exit}' "${dir}Cargo.toml")
+    if [ "$name" = "$1" ]; then
+      printf '%s' "${dir%/}"
+      return 0
+    fi
+  done
+  return 1
+}
 
-while [[ $# -gt 0 ]]; do
+validate_app() {
+  case " $APPS " in
+  *" $1 "*) return 0 ;;
+  *) die "Unknown app '$1'. Installable apps: $APPS" ;;
+  esac
+}
+
+# ── Feature validation ────────────────────────────────────────────
+
+validate_feature() {
   case "$1" in
-    --guided)
-      GUIDED_MODE="on"
-      shift
+  fantoccini)
+    warn "'fantoccini' is deprecated — use 'browser-native'"
+    return 0
+    ;;
+  landlock)
+    warn "'landlock' is deprecated — use 'sandbox-landlock'"
+    return 0
+    ;;
+  metrics)
+    warn "'metrics' is deprecated — use 'observability-prometheus'"
+    return 0
+    ;;
+  esac
+  echo "$ALL_FEATURES" | grep -qx "$1" && return 0
+  die "Unknown feature '$1'. Run: $0 --list-features"
+}
+
+# Normalize delimiters, deduplicate, and validate the selected features.
+validate_user_features() {
+  [ -n "$USER_FEATURES" ] || return 0
+  USER_FEATURES=$(printf '%s' "$USER_FEATURES" | tr ',[:space:]' '\n' | grep -v '^$' | sort -u | paste -sd, - || true)
+  [ -n "$USER_FEATURES" ] || return 0
+
+  OLD_IFS="$IFS"
+  IFS=','
+  for feat in $USER_FEATURES; do
+    [ -n "$feat" ] && validate_feature "$feat"
+  done
+  IFS="$OLD_IFS"
+}
+
+selected_feature_enabled() {
+  case ",$USER_FEATURES," in
+  *",$1,"*) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+
+# ── List features ─────────────────────────────────────────────────
+
+list_features() {
+  parse_cargo_toml "$1"
+  echo
+  printf "%s — available build features\n" "$(bold "ZeroClaw v${VERSION}")"
+  echo
+
+  printf "  %s\n" "$(bold "Default") (included unless --minimal):"
+  printf "    %s\n" "$DEFAULT_FEATURES"
+  echo
+
+  channels="" observability="" platform="" other=""
+  for feat in $ALL_FEATURES; do
+    case "$feat" in
+    default | ci-all | fantoccini | landlock | metrics) continue ;;
+    channel-*) channels="${channels:+$channels, }$feat" ;;
+    observability-*) observability="${observability:+$observability, }$feat" ;;
+    hardware | peripheral-* | sandbox-* | browser-* | probe | webauthn)
+      platform="${platform:+$platform, }$feat"
       ;;
-    --no-guided)
-      GUIDED_MODE="off"
-      shift
-      ;;
-    --docker)
-      DOCKER_MODE=true
-      shift
-      ;;
-    --install-system-deps)
-      INSTALL_SYSTEM_DEPS=true
-      shift
-      ;;
-    --install-rust)
-      INSTALL_RUST=true
-      shift
-      ;;
-    --prefer-prebuilt)
-      PREFER_PREBUILT=true
-      shift
-      ;;
-    --prebuilt-only)
-      PREBUILT_ONLY=true
-      shift
-      ;;
-    --force-source-build)
-      FORCE_SOURCE_BUILD=true
-      shift
-      ;;
-    --skip-onboard)
-      SKIP_ONBOARD=true
-      shift
-      ;;
-    --api-key)
-      API_KEY="${2:-}"
-      [[ -n "$API_KEY" ]] || {
-        error "--api-key requires a value"
-        exit 1
+    *) other="${other:+$other, }$feat" ;;
+    esac
+  done
+
+  [ -n "$channels" ] && printf "  %s\n    %s\n\n" "$(bold "Channels:")" "$channels"
+  [ -n "$observability" ] && printf "  %s\n    %s\n\n" "$(bold "Observability:")" "$observability"
+  [ -n "$platform" ] && printf "  %s\n    %s\n\n" "$(bold "Platform:")" "$platform"
+  [ -n "$other" ] && printf "  %s\n    %s\n\n" "$(bold "Other:")" "$other"
+
+  printf "  %s\n" "$(bold "Build profiles:")"
+  printf "    %s                                        # full (default features)\n" "$0"
+  printf "    %s --minimal                              # kernel only (~6.6MB)\n" "$0"
+  printf "    %s --minimal --features agent-runtime,channel-discord\n" "$0"
+  echo
+}
+
+# ── Version comparison ────────────────────────────────────────────
+
+version_gte() {
+  # Returns 0 if $1 >= $2 (dot-separated version strings)
+  local IFS=.
+  set -- $1 $2
+  local a1="${1:-0}" a2="${2:-0}" a3="${3:-0}"
+  shift 3 2>/dev/null || shift $#
+  local b1="${1:-0}" b2="${2:-0}" b3="${3:-0}"
+
+  [ "$a1" -gt "$b1" ] 2>/dev/null && return 0
+  [ "$a1" -lt "$b1" ] 2>/dev/null && return 1
+  [ "$a2" -gt "$b2" ] 2>/dev/null && return 0
+  [ "$a2" -lt "$b2" ] 2>/dev/null && return 1
+  [ "$a3" -gt "$b3" ] 2>/dev/null && return 0
+  [ "$a3" -lt "$b3" ] 2>/dev/null && return 1
+  return 0
+}
+
+# Extract the package version from `zeroclaw --version` output.
+# The line may end with a parenthesized build id, so the last field
+# is not always the version. Field 2 is the package version
+# for both the old and new formats.
+cli_package_version() {
+  local line="$1"
+  local ver
+  ver=$(printf '%s
+' "$line" | awk '{print $2}')
+  if [ -n "$ver" ]; then
+    printf '%s
+' "$ver"
+  else
+    return 1
+  fi
+}
+
+
+# ── Detect user's shell ──────────────────────────────────────────
+
+detect_shell_profile() {
+  local shell_name
+  shell_name=$(basename "${SHELL:-/bin/bash}")
+  case "$shell_name" in
+  zsh) echo "$HOME/.zshrc" ;;
+  fish) echo "$HOME/.config/fish/config.fish" ;;
+  *) echo "$HOME/.bashrc" ;;
+  esac
+}
+
+shell_export_syntax() {
+  local shell_name
+  shell_name=$(basename "${SHELL:-/bin/bash}")
+  case "$shell_name" in
+  fish) printf 'set -gx PATH "%s/bin" $PATH' "$CARGO_HOME" ;;
+  *) printf 'export PATH="%s/bin:$PATH"' "$CARGO_HOME" ;;
+  esac
+}
+
+# ── Platform / target triple detection ───────────────────────────
+
+detect_libc() {
+  # A glibc host can also have musl installed for cross-compilation. Prefer
+  # evidence of the system libc before treating an installed loader as musl.
+  if getconf GNU_LIBC_VERSION >/dev/null 2>&1 || \
+     ldd --version 2>&1 | grep -qiE 'glibc|gnu libc'; then
+    echo "gnu"
+  elif [ -e /lib/ld-musl-*.so.1 ] 2>/dev/null || \
+     ldd --version 2>&1 | grep -qi musl || \
+     { [ -r /etc/os-release ] && grep -qiE 'alpine|postmarket' /etc/os-release; }; then
+    echo "musl"
+  else
+    echo "gnu"
+  fi
+}
+
+detect_target_triple() {
+  local os arch libc
+  os=$(uname -s)
+  arch=$(uname -m)
+
+  case "$os" in
+  Darwin)
+    # Apple Silicon reports arm64; Intel reports x86_64. A Rosetta-translated
+    # shell on Apple Silicon also reports x86_64 from `uname -m`, so consult
+    # `sysctl hw.optional.arm64` to recover the true CPU. Without this an Intel
+    # Mac (or an M-series Mac run under Rosetta) is handed the wrong-arch
+    # binary and hits "bad CPU type in executable".
+    if [ "$arch" = "arm64" ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ]; then
+      echo "aarch64-apple-darwin"
+    else
+      echo "x86_64-apple-darwin"
+    fi
+    ;;
+  Linux)
+    if [ -n "${TERMUX_VERSION:-}" ] || [ -d /data/data/com.termux ]; then
+      case "$arch" in
+      aarch64 | arm64) echo "aarch64-linux-android" ;;
+      *)
+        printf "Unsupported Android architecture: %s (only aarch64/arm64 is supported)\n" "$arch" >&2
+        echo ""
+        ;;
+      esac
+    else
+      libc=$(detect_libc)
+      case "$arch" in
+      x86_64) echo "x86_64-unknown-linux-${libc}" ;;
+      aarch64 | arm64) echo "aarch64-unknown-linux-${libc}" ;;
+      armv7l) echo "armv7-unknown-linux-gnueabihf" ;;
+      armv6l | arm*) echo "arm-unknown-linux-gnueabihf" ;;
+      *) echo "" ;;
+      esac
+    fi
+    ;;
+  *) echo "" ;;
+  esac
+}
+
+# ── Pre-built binary install ──────────────────────────────────────
+
+install_prebuilt() {
+  local triple version asset_name asset_url sha256_url tmp_dir web_data_dir
+  triple=$(detect_target_triple)
+
+  if [ -z "$triple" ]; then
+    warn "No pre-built binary for this platform — falling back to source build"
+    return 1
+  fi
+
+  # Resolve latest release version via GitHub API
+  version=$(curl -fsSL "https://api.github.com/repos/zeroclaw-labs/zeroclaw/releases/latest" |
+    grep '"tag_name"' | head -1 | sed 's/.*"tag_name": *"\(.*\)".*/\1/')
+
+  if [ -z "$version" ]; then
+    warn "Could not resolve latest release — falling back to source build"
+    return 1
+  fi
+
+  asset_name="zeroclaw-${triple}.tar.gz"
+  asset_url="https://github.com/zeroclaw-labs/zeroclaw/releases/download/${version}/${asset_name}"
+  sha256_url="https://github.com/zeroclaw-labs/zeroclaw/releases/download/${version}/SHA256SUMS"
+
+  echo
+  printf "%s\n" "$(bold "Installing ZeroClaw ${version} (pre-built)")"
+  info "Platform: $triple"
+  info "Source:   $asset_url"
+  info "Channels: pre-built binaries ship the standard distribution channel set; availability is target-specific."
+  info "Run 'zeroclaw channel list' to inspect this binary. For other channels such as Slack, build from source with --preset full."
+  echo
+
+  # Resolve platform-correct web data directory to match gateway auto-detect
+  web_data_dir=$(resolve_web_data_dir)
+
+  if [ "$DRY_RUN" = true ]; then
+    info "[dry-run] Would download $asset_url"
+    info "[dry-run] Would install to $CARGO_HOME/bin/zeroclaw"
+    if [ "$WITHOUT_TUI" != true ]; then
+      info "[dry-run] Would install $TUI_BIN_NAME to $CARGO_HOME/bin/$TUI_BIN_NAME (if in tarball)"
+    fi
+    info "[dry-run] Would install web dashboard to $web_data_dir"
+    return 0
+  fi
+
+  tmp_dir=$(mktemp -d) || die "Could not create a temporary directory for the release download"
+  trap 'rm -rf "$tmp_dir"' EXIT
+
+  # Fetch the checksum manifest first — it lists every published asset, so we
+  # can tell "no pre-built binary for this platform" (e.g. Intel macOS, which
+  # ships no release tarball) from a genuine download failure, and we never
+  # pull a tarball we couldn't verify anyway. All failure modes fall back to
+  # source rather than install unverified.
+  if ! curl -fsSL "$sha256_url" -o "$tmp_dir/SHA256SUMS" 2>/dev/null; then
+    warn "Could not fetch SHA256SUMS — falling back to source build"
+    rm -rf "$tmp_dir"
+    # tmp_dir is local to this function, so its trap cannot outlive a fallback.
+    trap - EXIT
+    return 1
+  fi
+
+  expected=$(awk -v asset="$asset_name" '
+    {
+      sub(/\r$/, "")
+      if (NF == 2) {
+        digest = tolower($1)
+        name = $2
+        sub(/^\*/, "", name)
+        sub(/^\.\//, "", name)
+        # Length check, not an interval expression: the mawk that Ubuntu 22.04
+        # and Debian 12 ship as awk reads {64} as literal text.
+        if (name == asset && length(digest) == 64 && digest !~ /[^0-9a-f]/) {
+          count++
+          found = digest
+        }
       }
-      shift 2
-      ;;
-    --provider)
-      PROVIDER="${2:-}"
-      [[ -n "$PROVIDER" ]] || {
-        error "--provider requires a value"
-        exit 1
+    }
+    END {
+      if (count == 1) {
+        print found
       }
-      shift 2
-      ;;
-    --model)
-      MODEL="${2:-}"
-      [[ -n "$MODEL" ]] || {
-        error "--model requires a value"
-        exit 1
-      }
-      shift 2
-      ;;
-    --cargo-features)
-      CARGO_FEATURES_INPUT="${2:-}"
-      [[ -n "$CARGO_FEATURES_INPUT" ]] || {
-        error "--cargo-features requires a value"
-        exit 1
-      }
-      shift 2
-      ;;
-    --build-first)
-      SKIP_BUILD=false
-      shift
-      ;;
-    --skip-build)
-      SKIP_BUILD=true
-      shift
-      ;;
-    --skip-install)
-      SKIP_INSTALL=true
-      shift
-      ;;
-    -h|--help)
-      usage
-      exit 0
+    }
+  ' "$tmp_dir/SHA256SUMS")
+  if [ -z "$expected" ]; then
+    warn "No valid pre-built checksum entry published for $triple — falling back to source build"
+    rm -rf "$tmp_dir"
+    trap - EXIT
+    return 1
+  fi
+
+  curl -fSL --progress-bar "$asset_url" -o "$tmp_dir/$asset_name" ||
+    {
+      warn "Download failed — falling back to source build"
+      rm -rf "$tmp_dir"
+      trap - EXIT
+      return 1
+    }
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum "$tmp_dir/$asset_name" | awk '{print $1}')
+  elif command -v shasum >/dev/null 2>&1; then
+    actual=$(shasum -a 256 "$tmp_dir/$asset_name" | awk '{print $1}')
+  else
+    warn "No checksum tool available (sha256sum/shasum) — falling back to source build"
+    rm -rf "$tmp_dir"
+    trap - EXIT
+    return 1
+  fi
+
+  if [ "$actual" != "$expected" ]; then
+    die "Checksum mismatch — download may be corrupt. Expected: $expected  Got: $actual"
+  fi
+  info "Checksum verified"
+
+  # The caller tests this function in an if statement, so set -e is inactive here.
+  tar -xzf "$tmp_dir/$asset_name" -C "$tmp_dir" || die "Could not extract the release archive $asset_name"
+  mkdir -p "$CARGO_HOME/bin" || die "Could not create the binary install directory $CARGO_HOME/bin"
+  install -m 755 "$tmp_dir/zeroclaw" "$CARGO_HOME/bin/zeroclaw" || die "Could not install zeroclaw to $CARGO_HOME/bin"
+  if [ "$WITHOUT_TUI" != true ] && [ -f "$tmp_dir/$TUI_BIN_NAME" ]; then
+    install -m 755 "$tmp_dir/$TUI_BIN_NAME" "$CARGO_HOME/bin/$TUI_BIN_NAME" || die "Could not install $TUI_BIN_NAME to $CARGO_HOME/bin"
+  fi
+
+  # Install web dashboard assets bundled in the release tarball
+  if [ -d "$tmp_dir/web/dist" ]; then
+    mkdir -p "$web_data_dir" || die "Could not create the dashboard directory $web_data_dir"
+    cp -r "$tmp_dir/web/dist/." "$web_data_dir/" || die "Could not copy dashboard files to $web_data_dir"
+    info "Web dashboard installed to $web_data_dir"
+  fi
+
+  rm -rf "$tmp_dir"
+  trap - EXIT
+  return 0
+}
+
+# ── Usage ─────────────────────────────────────────────────────────
+
+usage() {
+  cat <<EOF
+$(bold "ZeroClaw installer")
+
+Usage: $0 [options]
+
+Options:
+  --prebuilt           Download and install a pre-built binary (default when asked)
+  --source             Build from source (skips the pre-built prompt)
+  --preset NAME        Named feature preset: 'minimal' (kernel only, ~6.6MB) or
+                       'full' (every channel plus heavyweight extras such as
+                       whatsapp-web and channel-matrix). Source builds only.
+  --full               Install everything: the 'full' feature preset plus every
+                       installable app (implies --source)
+  --minimal            Alias for --preset minimal
+  --cli-only           CLI-only build for servers: the standard features without
+                       the dashboard and web gateway (alias for --preset cli-only;
+                       builds from source)
+  --features X,Y       Select specific features — source only (comma-separated)
+  --apps X,Y           Select apps to install (e.g. zerocode); "none" to skip all
+  --with-gateway       Force the gateway feature on (overrides preset/feature default)
+  --without-gateway    Force the gateway feature off (overrides preset/feature default)
+  --without-tui        Skip installing the TUI ($TUI_BIN_NAME) from the default app set
+  --list-features      Print all available features and exit
+  --prefix PATH        Install everything under PATH (default: \$HOME)
+                       Sets CARGO_HOME, RUSTUP_HOME, source checkout, config
+  --dry-run            Preview installation or removal without changing files
+  --no-modify-path     Don't add ZeroClaw to PATH in your shell profile; just
+                       print the line to add manually
+  --skip-quickstart       Skip the post-install quickstart prompt
+  --uninstall          Remove ZeroClaw binary and optionally config/data
+  -h, --help           Show this help
+  -V, --version        Show version from Cargo.toml
+
+Examples:
+  $0                                           # interactive: asks prebuilt or source
+  $0 --prebuilt                                # download pre-built binary (fast)
+  $0 --source                                  # always build from source
+  $0 --source --minimal                        # smallest possible binary
+  $0 --source --features agent-runtime,channel-discord  # custom feature set
+  $0 --source --preset full                   # every channel plus heavyweight extras
+  $0 --full                                    # everything: full preset + every app
+  $0 --cli-only                                # CLI-only server build (no dashboard)
+  $0 --skip-quickstart                            # install only, configure later
+  $0 --prefix /tmp/zc-test --skip-quickstart      # isolated test install
+  $0 --dry-run --prebuilt                      # preview without installing
+  $0 --uninstall                               # remove ZeroClaw
+
+Environment:
+  ZEROCLAW_INSTALL_DIR   Source checkout override (default: PREFIX/.zeroclaw/src)
+  ZEROCLAW_CARGO_FEATURES  Extra cargo features (legacy; prefer --features)
+EOF
+}
+
+# ── Uninstall ─────────────────────────────────────────────────────
+
+do_uninstall() {
+  if [ "$DRY_RUN" = true ]; then
+    info "[dry-run] Would uninstall the service and remove binaries from $CARGO_HOME/bin"
+    info "[dry-run] Would offer to remove config and data at $PREFIX/.zeroclaw in an interactive shell"
+    info "[dry-run] Would remove the installer PATH block from $(detect_shell_profile) if present"
+    exit 0
+  fi
+
+  echo
+  printf "%s\n" "$(bold "Uninstalling ZeroClaw")"
+  echo
+
+  local bin="$CARGO_HOME/bin/zeroclaw"
+
+  if [ -f "$bin" ]; then
+    "$bin" service stop 2>/dev/null || true
+    "$bin" service uninstall 2>/dev/null || true
+    rm -f "$bin"
+    info "Removed $bin"
+  else
+    warn "Binary not found at $bin"
+  fi
+
+  local tui_bin="$CARGO_HOME/bin/$TUI_BIN_NAME"
+  if [ -f "$tui_bin" ]; then
+    rm -f "$tui_bin"
+    info "Removed $tui_bin"
+  fi
+
+  local config_dir="$PREFIX/.zeroclaw"
+  if [ -d "$config_dir" ]; then
+    if [ -t 0 ]; then
+      printf "  Remove config and data (%s)? [y/N] " "$config_dir"
+      read -r confirm
+      case "$confirm" in
+      [Yy]*)
+        rm -rf "$config_dir"
+        info "Removed $config_dir"
+        ;;
+      *) info "Config preserved at $config_dir" ;;
+      esac
+    else
+      info "Config preserved at $config_dir (non-interactive — use rm -rf to remove)"
+    fi
+  fi
+
+  # Strip the PATH marker block this installer may have added to the profile.
+  local profile
+  profile=$(detect_shell_profile)
+  if [ -f "$profile" ] && grep -q "# >>> zeroclaw >>>" "$profile" 2>/dev/null; then
+    local tmp_profile
+    tmp_profile=$(mktemp)
+    if sed '/# >>> zeroclaw >>>/,/# <<< zeroclaw <<</d' "$profile" >"$tmp_profile" 2>/dev/null &&
+      cat "$tmp_profile" >"$profile" 2>/dev/null; then
+      info "Removed PATH entry from $profile"
+    else
+      warn "Could not edit $profile — remove the zeroclaw PATH block manually"
+    fi
+    rm -f "$tmp_profile"
+  fi
+
+  # Check if another zeroclaw still lurks in PATH
+  local other_bin
+  other_bin=$(PATH="$ORIGINAL_PATH" command -v zeroclaw 2>/dev/null || true)
+  if [ -n "$other_bin" ]; then
+    local other_version
+    other_version=$(cli_package_version "$("$other_bin" --version 2>/dev/null)" 2>/dev/null || echo "unknown")
+    echo
+    warn "Another zeroclaw found at $other_bin (v$other_version)"
+    warn "Remove it manually if you want a full uninstall"
+  fi
+
+  echo
+  info "ZeroClaw uninstalled"
+  exit 0
+}
+
+# ── Quickstart-needed status check ───────────────────────────────
+#
+# Detect whether the operator already has a configured ZeroClaw so the
+# 3-way "how would you like to complete setup?" prompt can skip silently
+# on a re-install. We treat setup as complete when a config file exists
+# at the expected path AND it contains at least one `[providers.models.*]`
+# or `[providers.fallback]` line — i.e. some provider is configured.
+# Empty or default config files still trigger the prompt.
+quickstart_needed() {
+  cfg="$PREFIX/.zeroclaw/config.toml"
+  [ -f "$cfg" ] || return 0 # no config → run quickstart
+  # Already-configured signal: any of these patterns means a provider was set.
+  if grep -qE '^\[providers\.models\.|^fallback *=|^default_provider *=' "$cfg" 2>/dev/null; then
+    return 1 # configured → skip
+  fi
+  return 0 # config exists but empty → run quickstart
+}
+
+# ── Interactive feature picker ───────────────────────────────────
+  # >>> generated:feature-picker-helper by `cargo generate installers` - do not edit <<<
+# Offers every non-aggregate feature and installable app. Defaults start
+# checked and can be toggled off. Prompts are written to stderr; the selected
+# values are returned through PICKED_FEATURES and PICKED_APPS. The caller only
+# invokes this helper for an interactive TTY, never for a piped `curl | sh` run.
+interactive_feature_picker() {
+  toml="$1"
+  parse_cargo_toml "$toml"
+  discover_apps
+
+  # Split features into channels (channel-*) and everything else. Skip
+  # aggregate/meta features (see $NON_ROW_FEATURES) — they are internal
+  # groupings, not individual toggles. Defaults are pre-checked below.
+  channel_features=""
+  other_features=""
+  for feat in $ALL_FEATURES; do
+    if is_aggregate "$feat"; then continue; fi
+    case "$feat" in
+    channel-*)
+      channel_features="${channel_features:+$channel_features }$feat"
       ;;
     *)
-      error "unknown option: $1"
-      echo
-      usage
-      exit 1
+      other_features="${other_features:+$other_features }$feat"
       ;;
-  esac
-done
+    esac
+  done
 
-append_cargo_features_from_input "$CARGO_FEATURES_INPUT"
-refresh_cargo_feature_args
+  # Apps default-on set (zerocode); features pre-checked from the crate's
+  # `default = [...]` list, expanded transitively so aggregate defaults like
+  # `default-channels` pre-check their leaf channel-* rows.
+  selected_apps="$DEFAULT_APPS"
+  selected_features=$(expand_feature_rows "$toml" "$DEFAULT_FEATURES")
 
-OS_NAME="$(uname -s)"
-DEVICE_CLASS="$(detect_device_class)"
-step_dot "Device: $OS_NAME/$(uname -m) ($DEVICE_CLASS)"
+  # Flat entry list, in display order: apps, then features, then channels.
+  # Each entry is tagged "app:" or "feat:" so toggling routes to the right
+  # selection set.
+  entries=""
+  for a in $APPS; do entries="${entries:+$entries }app:$a"; done
+  for f in $other_features; do entries="${entries:+$entries }feat:$f"; done
+  for c in $channel_features; do entries="${entries:+$entries }feat:$c"; done
 
-if [[ "$GUIDED_MODE" == "auto" ]]; then
-  if [[ "$OS_NAME" == "Linux" && "$ORIGINAL_ARG_COUNT" -eq 0 && -t 0 && -t 1 ]]; then
-    GUIDED_MODE="on"
-  else
-    GUIDED_MODE="off"
-  fi
-fi
+  # Prompt-side output goes to stderr; the result is returned via globals.
+  echo >&2
+  printf "  %s\n" "$(bold "Select apps and optional features:")" >&2
+  printf "  %s\n" "Type the numbers to toggle, blank line to confirm." >&2
+  printf "  %s\n" "Checked (✓) items are on by default — uncheck to drop them." >&2
+  echo >&2
 
-if [[ "$DOCKER_MODE" == true && "$GUIDED_MODE" == "on" ]]; then
-  warn "--guided is ignored with --docker."
-  GUIDED_MODE="off"
-fi
-
-if [[ "$GUIDED_MODE" == "on" ]]; then
-  run_guided_installer "$OS_NAME"
-fi
-
-if [[ "$DOCKER_MODE" == true ]]; then
-  if [[ "$INSTALL_SYSTEM_DEPS" == true ]]; then
-    warn "--install-system-deps is ignored with --docker."
-  fi
-  if [[ "$INSTALL_RUST" == true ]]; then
-      warn "--install-rust is ignored with --docker."
-  fi
-else
-  if [[ "$OS_NAME" == "Linux" && -z "${ZEROCLAW_DISABLE_ALPINE_AUTO_DEPS:-}" ]] && have_cmd apk; then
-    find_missing_alpine_prereqs
-    if [[ ${#ALPINE_MISSING_PKGS[@]} -gt 0 && "$INSTALL_SYSTEM_DEPS" == false ]]; then
-      info "Detected Alpine with missing prerequisites: ${ALPINE_MISSING_PKGS[*]}"
-      info "Auto-enabling system dependency installation (set ZEROCLAW_DISABLE_ALPINE_AUTO_DEPS=1 to disable)."
-      INSTALL_SYSTEM_DEPS=true
-    fi
-  fi
-
-  if [[ "$INSTALL_SYSTEM_DEPS" == true ]]; then
-    install_system_deps
-  fi
-
-  # Always check Xcode/CLT license on macOS, regardless of --install-system-deps.
-  # An un-accepted license causes `cc` to exit 69, breaking all Rust builds.
-  if [[ "$OS_NAME" == "Darwin" ]]; then
-    _xcode_test_file="$(mktemp /tmp/zeroclaw-xcode-check.XXXXXX.c)"
-    printf 'int main(){return 0;}\n' > "$_xcode_test_file"
-    if ! cc -x c "$_xcode_test_file" -o /dev/null 2>/dev/null; then
-      rm -f "$_xcode_test_file"
-      warn "Xcode/CLT license has not been accepted. Attempting to accept it now..."
-      # Use /dev/tty so sudo can prompt for a password even in a curl|bash pipe.
-      _xcode_accept_ok=false
-      if [[ "$(id -u)" -eq 0 ]]; then
-        xcodebuild -license accept && _xcode_accept_ok=true
-      elif [[ -c /dev/tty ]] && have_cmd sudo; then
-        sudo xcodebuild -license accept < /dev/tty && _xcode_accept_ok=true
+  while :; do
+    i=1
+    last_section=""
+    for entry in $entries; do
+      kind=${entry%%:*}
+      name=${entry#*:}
+      # Section header when the group changes.
+      section=""
+      case "$kind" in
+      app) section="Apps (--apps)" ;;
+      feat) case "$name" in channel-*) section="Channels (--features)" ;; *) section="Features (--features)" ;; esac ;;
+      esac
+      if [ "$section" != "$last_section" ]; then
+        [ -n "$last_section" ] && echo >&2
+        printf "  %s\n" "$(bold "$section:")" >&2
+        last_section="$section"
       fi
-      if [[ "$_xcode_accept_ok" == true ]]; then
-        step_ok "Xcode license accepted"
-        # Re-test compilation to confirm it's fixed.
-        _xcode_test_file="$(mktemp /tmp/zeroclaw-xcode-check.XXXXXX.c)"
-        printf 'int main(){return 0;}\n' > "$_xcode_test_file"
-        if ! cc -x c "$_xcode_test_file" -o /dev/null 2>/dev/null; then
-          rm -f "$_xcode_test_file"
-          error "C compiler still failing after license accept. Check your Xcode/CLT installation."
-          exit 1
+      mark=" "
+      case "$kind" in
+      app) case " $selected_apps " in *" $name "*) mark="✓" ;; esac ;;
+      feat) case " $selected_features " in *" $name "*) mark="✓" ;; esac ;;
+      esac
+      printf "    [%2d] %s %s\n" "$i" "$mark" "$name" >&2
+      i=$((i + 1))
+    done
+    echo >&2
+    printf "  toggle (e.g. \"1 3 5\"), %s confirm: " "$(bold "Enter to")" >&2
+    read -r choices
+    [ -z "$choices" ] && break
+    for n in $choices; do
+      case "$n" in
+      '' | *[!0-9]*) continue ;;
+      esac
+      idx=1
+      for entry in $entries; do
+        if [ "$idx" -eq "$n" ]; then
+          kind=${entry%%:*}
+          name=${entry#*:}
+          if [ "$kind" = app ]; then
+            case " $selected_apps " in
+            *" $name "*) selected_apps=$(printf '%s' "$selected_apps" | tr ' ' '\n' | grep -vx "$name" | paste -sd' ' -) ;;
+            *) selected_apps="${selected_apps:+$selected_apps }$name" ;;
+            esac
+          else
+            case " $selected_features " in
+            *" $name "*) selected_features=$(printf '%s' "$selected_features" | tr ' ' '\n' | grep -vx "$name" | paste -sd' ' -) ;;
+            *) selected_features="${selected_features:+$selected_features }$name" ;;
+            esac
+          fi
+          break
         fi
-        rm -f "$_xcode_test_file"
-      else
-        error "Could not accept Xcode license. Run manually:"
-        error "  sudo xcodebuild -license accept"
-        error "then re-run this installer."
-        exit 1
-      fi
-    else
-      rm -f "$_xcode_test_file"
+        idx=$((idx + 1))
+      done
+    done
+  done
+
+  PICKED_FEATURES=$(printf '%s' "$selected_features" | tr ' ' ',')
+  PICKED_APPS=$(printf '%s' "$selected_apps" | tr ' ' ',')
+}
+  # >>> end generated:feature-picker-helper <<<
+
+# Resolve the platform data directory the gateway auto-detects for the
+# dashboard bundle. Single source of truth so the prebuilt and source
+# install paths cannot drift.
+resolve_web_data_dir() {
+  case "$(uname -s)" in
+  Darwin)
+    printf '%s' "${HOME}/Library/Application Support/zeroclaw/web/dist"
+    ;;
+  MINGW* | CYGWIN* | MSYS*)
+    printf '%s' "${LOCALAPPDATA}/zeroclaw/web/dist"
+    ;;
+  *)
+    printf '%s' "${XDG_DATA_HOME:-${PREFIX}/.local/share}/zeroclaw/web/dist"
+    ;;
+  esac
+}
+
+# Copy a built web/dist into the gateway data directory so a
+# systemd-launched daemon finds it regardless of CWD.
+install_web_dist() {
+  src_dist="$1"
+  if [ ! -f "$src_dist/index.html" ]; then
+    return 0
+  fi
+  web_data_dir=$(resolve_web_data_dir)
+  if [ "$DRY_RUN" = true ]; then
+    info "[dry-run] Would install web dashboard to $web_data_dir"
+    return 0
+  fi
+  mkdir -p "$web_data_dir"
+  cp -r "$src_dist/." "$web_data_dir/"
+  # Prune files the fresh build no longer ships. Copy-then-prune keeps
+  # index.html present throughout, so a running gateway never 503s
+  # mid-install, while stale hashed chunks still get removed.
+  (
+    cd "$web_data_dir" || exit 0
+    find . -type f | while IFS= read -r f; do
+      [ -f "$src_dist/$f" ] || rm -f "$f"
+    done
+    find . -depth -type d -empty -exec rmdir {} \; 2>/dev/null
+  )
+  info "Web dashboard installed to $web_data_dir"
+}
+
+# ── Web dashboard build for source installs ──────────────────────
+#
+# When a source build includes the `gateway` feature, the dashboard
+# (`web/dist`) needs to be built so the gateway can serve it. If Node.js
+# is on PATH we run `cargo web build` from the source root so the
+# generated API client is refreshed before TypeScript compiles, then the
+# built bundle is copied into the gateway data directory. Without Node.js
+# we warn and tell the user to re-run the installer once Node.js is
+# present — never to run cargo by hand.
+build_web_dashboard() {
+  src_dir="$1"
+  required="${2:-false}"
+  if [ ! -d "$src_dir/web" ]; then
+    if [ "$required" = true ]; then
+      die "feature embedded-web requires a web/ directory in the source checkout."
     fi
+    warn "Source has no web/ directory; skipping dashboard build."
+    return 0
   fi
-
-  if [[ "$INSTALL_RUST" == true ]]; then
-    install_rust_toolchain
+  if ! command -v npm >/dev/null 2>&1; then
+    if [ "$required" = true ]; then
+      die "feature embedded-web requires Node.js/npm to build web/dist before cargo install. Install the Node version from .nvmrc and re-run, or remove embedded-web."
+    fi
+    warn "npm not found — skipping dashboard build. The gateway will run"
+    warn "  in API-only mode. Install Node.js (npm) and re-run ./install.sh"
+    warn "  --source to build and install the dashboard."
+    return 0
   fi
-fi
+  # Always rebuild — a stale dist from a prior revision serves outdated
+  # assets against an updated gateway. Incremental caching keeps no-op
+  # re-runs cheap.
+  info "Building web dashboard (cargo web build)..."
+  (cd "$src_dir" && cargo web build) || {
+    if [ "$required" = true ]; then
+      die "feature embedded-web requires a successful dashboard build before cargo install."
+    fi
+    warn "Dashboard build failed — gateway will run in API-only mode."
+    return 0
+  }
+  info "Web dashboard built at $src_dir/web/dist"
+  install_web_dist "$src_dir/web/dist"
+}
 
-WORK_DIR="$ROOT_DIR"
-TEMP_CLONE=false
-TEMP_DIR=""
+# ── Low-memory build heuristic ────────────────────────────────────
+#
+# [profile.release] in Cargo.toml uses fat LTO + codegen-units = 1.
+# With heavy crates in the graph (matrix-sdk-crypto, ruma, vodozemac)
+# a single rustc process can peak past 7 GB RSS during the cross-crate
+# type pass, OOM-ing 8 GB ARM devices. Thin LTO trades a small
+# binary-size hit for a much lower build-time RAM peak. Apply it as
+# a default on Linux hosts with under ~12 GiB MemTotal, but only when
+# the user has not already pinned CARGO_PROFILE_RELEASE_LTO.
+apply_low_mem_lto_default() {
+  [ "$(uname -s)" = "Linux" ] || return 0
+  [ -r /proc/meminfo ] || return 0
+  [ -n "${CARGO_PROFILE_RELEASE_LTO:-}" ] && return 0
 
-cleanup() {
-  if [[ "$TEMP_CLONE" == true && -n "$TEMP_DIR" && -d "$TEMP_DIR" ]]; then
-    rm -rf "$TEMP_DIR"
+  mem_kb=$(awk '/^MemTotal:/{print $2; exit}' /proc/meminfo 2>/dev/null)
+  case "$mem_kb" in
+  '' | *[!0-9]*) return 0 ;;
+  esac
+  # 12 GiB in KiB = 12 * 1024 * 1024
+  if [ "$mem_kb" -lt 12582912 ]; then
+    mem_gib=$((mem_kb / 1048576))
+    export CARGO_PROFILE_RELEASE_LTO=thin
+    info "Low-memory device detected (${mem_gib} GiB RAM): using thin LTO to keep build RAM bounded. Set CARGO_PROFILE_RELEASE_LTO=fat to override."
   fi
 }
-trap cleanup EXIT
 
-# Support three launch modes:
-# Support two launch modes:
-# 1) ./install.sh from repo root
-# 2) curl | bash (no local repo => temporary clone)
-if [[ ! -f "$WORK_DIR/Cargo.toml" ]]; then
-  if [[ -f "$(pwd)/Cargo.toml" ]]; then
-    WORK_DIR="$(pwd)"
-  else
-    if ! have_cmd git; then
-      error "git is required when running bootstrap outside a local repository checkout."
-      if [[ "$INSTALL_SYSTEM_DEPS" == false ]]; then
-        error "Re-run with --install-system-deps or install git manually."
-      fi
-      exit 1
+# ── Parse arguments ───────────────────────────────────────────────
+
+MINIMAL=false
+USER_FEATURES=""
+SKIP_QUICKSTART=false
+LIST_FEATURES=false
+UNINSTALL=false
+DRY_RUN=false
+MODIFY_PATH=true # append PATH export to the shell profile; --no-modify-path opts out
+PREFIX="$HOME"
+INSTALL_MODE="" # ""=ask, "prebuilt"=force prebuilt, "source"=force source
+PRESET=""       # ""=unset, "minimal"=alias for --minimal, "full"=default-features, "cli-only"=--cli-only
+CLI_ONLY=false  # true once --cli-only or --preset cli-only is given, even if a later preset replaces it
+WITH_GATEWAY="" # ""=unset (preset/feature default applies), "true"/"false"=explicit toggle
+WITHOUT_TUI=""  # ""=unset (default: install TUI), "true"=skip TUI
+USER_APPS=""    # ""=unset (default apps), "none"=skip all, or comma list (e.g. "zerocode")
+FULL_APPS=false # true when --full: install every discovered app, not just the defaults
+
+# Support legacy env var
+if [ -n "${ZEROCLAW_CARGO_FEATURES:-}" ]; then
+  USER_FEATURES="${USER_FEATURES:+$USER_FEATURES,}$ZEROCLAW_CARGO_FEATURES"
+fi
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --minimal) MINIMAL=true ;;
+  --preset)
+    if [ $# -lt 2 ]; then
+      die "Missing value for --preset. Expected: --preset minimal|full|cli-only"
     fi
+    shift
+    case "$1" in
+    minimal)
+      PRESET="minimal"
+      MINIMAL=true
+      ;;
+    full) PRESET="full" ;;
+    cli-only)
+      PRESET="cli-only"
+      CLI_ONLY=true
+      ;;
+    *) die "Unknown preset '$1'. Expected: minimal, full or cli-only" ;;
+    esac
+    ;;
+  --full)
+    # Everything: the 'full' feature preset plus every installable app.
+    PRESET="full"
+    FULL_APPS=true
+    ;;
+  --cli-only)
+    PRESET="cli-only"
+    CLI_ONLY=true
+    ;;
+  --features)
+    if [ $# -lt 2 ]; then
+      die "Missing value for --features. Expected: --features X,Y"
+    fi
+    shift
+    USER_FEATURES="${USER_FEATURES:+$USER_FEATURES,}$1"
+    ;;
+  --apps)
+    if [ $# -lt 2 ]; then
+      die "Missing value for --apps. Expected: --apps zerocode[,...] or --apps none"
+    fi
+    shift
+    USER_APPS="${USER_APPS:+$USER_APPS,}$1"
+    ;;
+  --with-gateway) WITH_GATEWAY="true" ;;
+  --without-gateway) WITH_GATEWAY="false" ;;
+  --without-tui) WITHOUT_TUI=true ;;
+  --list-features) LIST_FEATURES=true ;;
+  --prefix)
+    if [ $# -lt 2 ]; then
+      die "Missing value for --prefix. Expected: --prefix /path"
+    fi
+    shift
+    PREFIX=$(echo "$1" | sed 's|/*$||')
+    ;;
+  --dry-run) DRY_RUN=true ;;
+  --no-modify-path) MODIFY_PATH=false ;;
+  --skip-quickstart) SKIP_QUICKSTART=true ;;
+  # >>> generated:route-flags by `cargo generate installers` - do not edit <<<
+  --prebuilt) INSTALL_MODE="prebuilt" ;;
+  --source) INSTALL_MODE="source" ;;
+  # >>> end generated:route-flags <<<
+  --uninstall) UNINSTALL=true ;;
+  -h | --help)
+    usage
+    exit 0
+    ;;
+  -V | --version)
+    if [ -f "Cargo.toml" ]; then
+      parse_cargo_toml "Cargo.toml"
+      echo "install.sh for ZeroClaw v$VERSION"
+    else
+      echo "install.sh (version unknown — not in repo)"
+    fi
+    exit 0
+    ;;
+  *) die "Unknown option: $1. Run: $0 --help" ;;
+  esac
+  shift
+done
 
-    TEMP_DIR="$(mktemp -d -t zeroclaw-bootstrap-XXXXXX)"
-    info "No local repository detected; cloning latest master branch"
-    git clone --depth 1 --branch master "$REPO_URL" "$TEMP_DIR"
-    WORK_DIR="$TEMP_DIR"
-    TEMP_CLONE=true
+# `--cli-only` is one complete feature set, resolved from the registry when it
+# builds, so refuse every option that would change it before installing
+# anything. Extra features could turn the gateway back on, directly or through
+# `default`, and another preset would replace the set.
+if [ "$CLI_ONLY" = true ]; then
+  [ "$PRESET" = "cli-only" ] || die "--cli-only and the $PRESET preset are different feature sets; pick one"
+  [ "$FULL_APPS" = true ] && die "--cli-only and --full are different feature sets; pick one"
+  [ "$WITH_GATEWAY" = "true" ] && die "--cli-only builds have no gateway; drop --with-gateway"
+  [ "$MINIMAL" = true ] && die "--cli-only and --minimal are different feature sets; pick one"
+  [ -z "$USER_FEATURES" ] || die "--cli-only is a complete feature set and takes no --features (or ZEROCLAW_CARGO_FEATURES); drop them, or leave out --cli-only to choose the features yourself"
+fi
+
+# ── Derive paths from prefix ─────────────────────────────────────
+
+CARGO_HOME="${CARGO_HOME:-$PREFIX/.cargo}"
+RUSTUP_HOME="${RUSTUP_HOME:-$PREFIX/.rustup}"
+INSTALL_DIR="${ZEROCLAW_INSTALL_DIR:-$PREFIX/.zeroclaw/src}"
+ORIGINAL_PATH="$PATH"
+PATH="$CARGO_HOME/bin:$PATH"
+export CARGO_HOME RUSTUP_HOME PATH
+
+[ "$UNINSTALL" = true ] && do_uninstall
+
+# ── List features (can run without cloning if in repo) ────────────
+
+if [ "$LIST_FEATURES" = true ]; then
+  if [ -f "Cargo.toml" ]; then
+    list_features "Cargo.toml"
+  elif [ -f "$INSTALL_DIR/Cargo.toml" ]; then
+    list_features "$INSTALL_DIR/Cargo.toml"
+  else
+    die "No Cargo.toml found. Clone the repo first or run from the repo root."
   fi
-fi
-
-echo
-echo -e "  ${BOLD_BLUE}${CRAB} ZeroClaw Installer${RESET}"
-echo -e "  ${DIM}Build it, run it, trust it.${RESET}"
-echo
-step_ok "Detected: ${BOLD}$(echo "$OS_NAME" | tr '[:upper:]' '[:lower:]')${RESET}"
-
-# --- Detect existing installation and version ---
-EXISTING_VERSION=""
-INSTALL_MODE="fresh"
-if have_cmd zeroclaw; then
-  EXISTING_VERSION="$(zeroclaw --version 2>/dev/null | awk '{print $NF}' || true)"
-  INSTALL_MODE="upgrade"
-elif [[ -x "$HOME/.cargo/bin/zeroclaw" ]]; then
-  EXISTING_VERSION="$("$HOME/.cargo/bin/zeroclaw" --version 2>/dev/null | awk '{print $NF}' || true)"
-  INSTALL_MODE="upgrade"
-fi
-
-# Determine install method
-if [[ "$DOCKER_MODE" == true ]]; then
-  INSTALL_METHOD="docker"
-elif [[ "$PREBUILT_ONLY" == true || "$PREFER_PREBUILT" == true ]]; then
-  INSTALL_METHOD="prebuilt binary"
-else
-  INSTALL_METHOD="source (cargo)"
-fi
-
-# Determine target version from Cargo.toml
-TARGET_VERSION=""
-if [[ -f "$WORK_DIR/Cargo.toml" ]]; then
-  TARGET_VERSION="$(grep -m1 '^version' "$WORK_DIR/Cargo.toml" | sed 's/.*"\(.*\)".*/\1/' || true)"
-fi
-
-echo
-echo -e "${BOLD}Install plan${RESET}"
-step_dot "OS: $(echo "$OS_NAME" | tr '[:upper:]' '[:lower:]')"
-step_dot "Install method: ${INSTALL_METHOD}"
-if [[ -n "$TARGET_VERSION" ]]; then
-  step_dot "Requested version: v${TARGET_VERSION}"
-fi
-step_dot "Workspace: $WORK_DIR"
-if [[ "$INSTALL_MODE" == "upgrade" && -n "$EXISTING_VERSION" ]]; then
-  step_dot "Existing ZeroClaw installation detected, upgrading from v${EXISTING_VERSION}"
-elif [[ "$INSTALL_MODE" == "upgrade" ]]; then
-  step_dot "Existing ZeroClaw installation detected, upgrading"
-fi
-
-cd "$WORK_DIR"
-
-if [[ "$FORCE_SOURCE_BUILD" == true ]]; then
-  PREFER_PREBUILT=false
-  PREBUILT_ONLY=false
-fi
-
-if [[ "$PREBUILT_ONLY" == true ]]; then
-  PREFER_PREBUILT=true
-fi
-
-if [[ "$DOCKER_MODE" == true ]]; then
-  ensure_docker_ready
-  run_docker_bootstrap
-  echo
-  echo -e "${BOLD_BLUE}${CRAB} Docker bootstrap complete!${RESET}"
-  echo
-  echo -e "${BOLD}Your containerized ZeroClaw data is persisted under:${RESET}"
-  echo -e "  ${DIM}$DOCKER_DATA_DIR${RESET}"
-  echo
-  echo -e "${BOLD}Dashboard URL:${RESET} ${BLUE}http://127.0.0.1:42617${RESET}"
-  echo
-  echo -e "${BOLD}Next steps:${RESET}"
-  echo -e "  ${DIM}zeroclaw status${RESET}"
-  echo -e "  ${DIM}zeroclaw agent -m \"Hello, ZeroClaw!\"${RESET}"
-  echo -e "  ${DIM}zeroclaw gateway${RESET}"
-  echo
-  echo -e "${BOLD}Docs:${RESET} ${BLUE}https://www.zeroclawlabs.ai/docs${RESET}"
   exit 0
 fi
 
-if [[ "$FORCE_SOURCE_BUILD" == false ]]; then
-  if [[ "$PREFER_PREBUILT" == false && "$PREBUILT_ONLY" == false ]]; then
-    if should_attempt_prebuilt_for_resources "$WORK_DIR"; then
-      info "Attempting pre-built binary first due to resource preflight."
-      PREFER_PREBUILT=true
-    fi
-  fi
+# ── Decide: pre-built or source ───────────────────────────────────
 
-  if [[ "$PREFER_PREBUILT" == true ]]; then
-    if install_prebuilt_binary; then
-      PREBUILT_INSTALLED=true
-      SKIP_BUILD=true
-      SKIP_INSTALL=true
-    elif [[ "$PREBUILT_ONLY" == true ]]; then
-      if is_musl_linux; then
-        error "Pre-built-only mode is not supported on musl/Alpine because releases do not include musl assets yet."
-      else
-        error "Pre-built-only mode requested, but no compatible release asset is available."
-      fi
-      error "Try again later, or run with --force-source-build on a machine with enough RAM/disk."
-      exit 1
+  # >>> generated:route-decision by `cargo generate installers` - do not edit <<<
+# --minimal, --features, --apps, --without-gateway, --cli-only, or --preset
+# full imply source. Prebuilt archives have fixed feature and app contents, so
+# any flag that changes the feature set or selects apps must force a source
+# build.
+if [ "$MINIMAL" = true ] || [ -n "$USER_FEATURES" ] || [ -n "$USER_APPS" ] ||
+  [ "$WITH_GATEWAY" = "false" ] || [ "$PRESET" = "full" ] || [ "$PRESET" = "cli-only" ]; then
+  INSTALL_MODE="source"
+fi
+
+if [ "$INSTALL_MODE" = "" ]; then
+  triple=$(detect_target_triple)
+  if [ -n "$triple" ]; then
+    if [ "$GUIDED_INSTALL_MODE" = "choice" ] && [ -t 0 ]; then
+      echo
+      printf "  %s\n" "$(bold "How would you like to install ZeroClaw?")"
+      printf "  [P] Pre-built binary  — fast, no Rust required  %s\n" "$(bold "(default)")"
+      printf "  [s] Build from source — custom features, latest code\n"
+      printf "\n  Choice [P/s]: "
+      read -r install_choice
+      case "$install_choice" in
+      [Ss]*) INSTALL_MODE="source" ;;
+      *) INSTALL_MODE="prebuilt" ;;
+      esac
     else
-      warn "Pre-built install unavailable; falling back to source build."
-    fi
-  fi
-fi
-
-if [[ "$PREBUILT_INSTALLED" == false && ( "$SKIP_BUILD" == false || "$SKIP_INSTALL" == false ) ]] && ! have_cmd cargo; then
-  error "cargo is not installed."
-  cat <<'MSG' >&2
-Install Rust first: https://rustup.rs/
-or re-run with:
-  ./install.sh --install-rust
-MSG
-  exit 1
-fi
-
-echo
-echo -e "${BOLD_BLUE}[1/3]${RESET} ${BOLD}Preparing environment${RESET}"
-if [[ "$INSTALL_SYSTEM_DEPS" == true ]]; then
-  step_ok "System dependencies installed"
-else
-  step_ok "System dependencies satisfied"
-fi
-if have_cmd cargo && have_cmd rustc; then
-  step_ok "Rust $(rustc --version | awk '{print $2}') found"
-  step_dot "Active Rust: $(rustc --version) ($(command -v rustc))"
-  step_dot "Active cargo: $(cargo --version | awk '{print $2}') ($(command -v cargo))"
-else
-  step_dot "Rust not detected"
-fi
-if have_cmd git; then
-  step_ok "Git already installed"
-else
-  step_dot "Git not found"
-fi
-
-echo
-echo -e "${BOLD_BLUE}[2/3]${RESET} ${BOLD}Installing ZeroClaw${RESET}"
-if [[ -n "$TARGET_VERSION" ]]; then
-  step_dot "Installing ZeroClaw v${TARGET_VERSION}"
-fi
-if [[ "$SKIP_BUILD" == false ]]; then
-  # Clean stale build artifacts on upgrade to prevent bindgen/build-script
-  # cache mismatches (e.g. libsqlite3-sys bindgen.rs not found).
-  if [[ "$INSTALL_MODE" == "upgrade" && -d "$WORK_DIR/target/release/build" ]]; then
-    step_dot "Cleaning stale build cache (upgrade detected)"
-    cargo clean --release 2>/dev/null || true
-  fi
-
-  # Determine cargo feature flags — disable prometheus on 32-bit targets
-  # (prometheus crate requires AtomicU64, unavailable on armv7l/armv6l)
-  _build_arch="$(uname -m)"
-  case "$_build_arch" in
-    armv7l|armv6l|armhf)
-      step_dot "32-bit ARM detected ($_build_arch) — disabling prometheus (requires 64-bit atomics)"
-      CARGO_NO_DEFAULT_FEATURES=true
-      append_cargo_feature "channel-nostr"
-      append_cargo_feature "skill-creation"
-      ;;
-  esac
-  refresh_cargo_feature_args
-  if [[ ${#CARGO_FEATURE_ARGS[@]} -gt 0 ]]; then
-    step_dot "Cargo feature flags: ${CARGO_FEATURE_ARGS[*]}"
-  fi
-
-  step_dot "Building release binary"
-  cargo build --release --locked "${CARGO_FEATURE_ARGS[@]}"
-  step_ok "Release binary built"
-else
-  step_dot "Skipping build"
-fi
-
-if [[ "$SKIP_INSTALL" == false ]]; then
-  step_dot "Installing zeroclaw to cargo bin"
-
-  # Clean up stale cargo install tracking from the old "zeroclaw" package name
-  # (renamed to "zeroclawlabs"). Without this, `cargo install zeroclawlabs` from
-  # crates.io fails with "binary already exists as part of `zeroclaw`".
-  if have_cmd cargo; then
-    if [[ -f "$HOME/.cargo/.crates.toml" ]] && grep -q '^"zeroclaw ' "$HOME/.cargo/.crates.toml" 2>/dev/null; then
-      step_dot "Removing stale cargo tracking for old 'zeroclaw' package name"
-      cargo uninstall zeroclaw 2>/dev/null || true
-    fi
-  fi
-
-  cargo install --path "$WORK_DIR" --force --locked "${CARGO_FEATURE_ARGS[@]}"
-  step_ok "ZeroClaw installed"
-
-  # Sync binary to ~/.local/bin so PATH lookups find the fresh version
-  if [[ -d "$HOME/.local/bin" ]]; then
-    cp -f "$HOME/.cargo/bin/zeroclaw" "$HOME/.local/bin/zeroclaw" 2>/dev/null && \
-      step_ok "Synced binary to ~/.local/bin" || true
-  fi
-else
-  step_dot "Skipping install"
-fi
-
-# --- Build web dashboard ---
-if [[ "$SKIP_BUILD" == false && -d "$WORK_DIR/web" ]]; then
-  if have_cmd node && have_cmd npm; then
-    step_dot "Building web dashboard"
-    if (cd "$WORK_DIR/web" && npm ci --ignore-scripts 2>/dev/null && npm run build 2>/dev/null); then
-      step_ok "Web dashboard built"
-    else
-      warn "Web dashboard build failed — dashboard will not be available"
+      # Non-interactive (curl | bash): default to pre-built silently
+      INSTALL_MODE="$PIPED_INSTALL_MODE"
     fi
   else
-    warn "node/npm not found — skipping web dashboard build"
-    warn "Install Node.js (>=18) and re-run, or build manually: cd web && npm ci && npm run build"
-  fi
-else
-  if [[ "$SKIP_BUILD" == true ]]; then
-    step_dot "Skipping web dashboard build"
+    INSTALL_MODE="source"
   fi
 fi
 
-# --- Companion desktop app (device-class-aware) ---
-# The desktop app is a pre-built download from the website, not built from source.
-# This keeps the one-liner install fast and the CLI binary small.
-DESKTOP_DOWNLOAD_URL="https://www.zeroclawlabs.ai/download"
-DESKTOP_APP_DETECTED=false
+if [ "$INSTALL_MODE" = "prebuilt" ]; then
+  if install_prebuilt; then
+    PREBUILT_OK=true
+  else
+    warn "Pre-built install failed — continuing with source build"
+    INSTALL_MODE="source"
+    PREBUILT_OK=false
+  fi
+fi
+  # >>> end generated:route-decision <<<
 
-if [[ "$DEVICE_CLASS" == "desktop" ]]; then
-  # Check if the companion app is already installed
-  case "$OS_NAME" in
-    Darwin)
-      if [[ -d "/Applications/ZeroClaw.app" ]] || [[ -d "$HOME/Applications/ZeroClaw.app" ]]; then
-        DESKTOP_APP_DETECTED=true
-        step_ok "Companion app found (ZeroClaw.app)"
-      fi
-      ;;
-    Linux)
-      if have_cmd zeroclaw-desktop; then
-        DESKTOP_APP_DETECTED=true
-        step_ok "Companion app found (zeroclaw-desktop)"
-      elif [[ -x "$HOME/.local/bin/zeroclaw-desktop" ]]; then
-        DESKTOP_APP_DETECTED=true
-        step_ok "Companion app found (~/.local/bin/zeroclaw-desktop)"
-      fi
-      ;;
-  esac
-
-  if [[ "$DESKTOP_APP_DETECTED" == false ]]; then
+[ "${PREBUILT_OK:-false}" = true ] && [ "$DRY_RUN" != true ] && {
+  BIN="$CARGO_HOME/bin/zeroclaw"
+  if [ -f "$BIN" ]; then
+    NEW_VERSION=$(cli_package_version "$("$BIN" --version 2>/dev/null)" 2>/dev/null || echo "?")
+    SIZE=$(du -h "$BIN" | awk '{print $1}')
     echo
-    echo -e "${BOLD}Companion App${RESET}"
-    echo -e "  Menu bar access to your ZeroClaw agent."
-    echo -e "  Works alongside the CLI — connects to the same gateway."
-    echo
-    case "$OS_NAME" in
-      Darwin)
-        echo -e "  ${BOLD}Download for macOS:${RESET} ${BLUE}${DESKTOP_DOWNLOAD_URL}${RESET}"
-        ;;
-      Linux)
-        echo -e "  ${BOLD}Download for Linux:${RESET} ${BLUE}${DESKTOP_DOWNLOAD_URL}${RESET}"
-        ;;
-    esac
-    echo -e "  ${DIM}Or run: zeroclaw desktop --install${RESET}"
-  fi
-elif [[ "$DEVICE_CLASS" != "desktop" ]]; then
-  # Non-desktop device — explain why companion app is not offered
-  case "$DEVICE_CLASS" in
-    mobile)
-      step_dot "Mobile device — use the web dashboard at http://127.0.0.1:42617"
-      ;;
-    embedded)
-      step_dot "Embedded device ($(uname -m)) — use the web dashboard"
-      ;;
-    container)
-      step_dot "Container runtime — use the web dashboard"
-      ;;
-    server)
-      step_dot "Headless server — use the web dashboard"
-      ;;
-  esac
-fi
+    info "Installed: $BIN (v$NEW_VERSION, $SIZE)"
 
-ZEROCLAW_BIN=""
-if [[ -x "$HOME/.cargo/bin/zeroclaw" ]]; then
-  ZEROCLAW_BIN="$HOME/.cargo/bin/zeroclaw"
-elif [[ -x "$WORK_DIR/target/release/zeroclaw" ]]; then
-  ZEROCLAW_BIN="$WORK_DIR/target/release/zeroclaw"
-elif have_cmd zeroclaw; then
-  ZEROCLAW_BIN="zeroclaw"
-fi
-
-echo
-echo -e "${BOLD_BLUE}[3/3]${RESET} ${BOLD}Finalizing setup${RESET}"
-
-# --- Inline onboarding (provider + API key configuration) ---
-if [[ "$SKIP_ONBOARD" == false && -n "$ZEROCLAW_BIN" ]]; then
-  if [[ -n "$API_KEY" ]]; then
-    step_dot "Configuring provider: ${PROVIDER}"
-    ONBOARD_CMD=("$ZEROCLAW_BIN" onboard --api-key "$API_KEY" --provider "$PROVIDER")
-    if [[ -n "$MODEL" ]]; then
-      ONBOARD_CMD+=(--model "$MODEL")
-    fi
-    if "${ONBOARD_CMD[@]}" 2>/dev/null; then
-      step_ok "Provider configured"
-    else
-      step_fail "Provider configuration failed — run zeroclaw onboard to retry"
-    fi
-  elif [[ "$PROVIDER" == "ollama" ]]; then
-    step_dot "Configuring Ollama (no API key needed)"
-    if "$ZEROCLAW_BIN" onboard --provider ollama 2>/dev/null; then
-      step_ok "Ollama configured"
-    else
-      step_fail "Ollama configuration failed — run zeroclaw onboard to retry"
-    fi
-  else
-    # No API key and not ollama — prompt inline if interactive, skip otherwise
-    if [[ -t 0 && -t 1 ]]; then
-      prompt_provider
-      prompt_api_key
-      if [[ -n "$API_KEY" ]]; then
-        ONBOARD_CMD=("$ZEROCLAW_BIN" onboard --api-key "$API_KEY" --provider "$PROVIDER")
-        if [[ -n "$MODEL" ]]; then
-          ONBOARD_CMD+=(--model "$MODEL")
-        fi
-        if "${ONBOARD_CMD[@]}" 2>/dev/null; then
-          step_ok "Provider configured"
-        else
-          step_fail "Provider configuration failed — run zeroclaw onboard to retry"
-        fi
-      fi
-    else
-      step_dot "No API key provided — run zeroclaw onboard to configure"
+    ACTIVE_BIN=$(PATH="$ORIGINAL_PATH" command -v zeroclaw 2>/dev/null || true)
+    if [ -n "$ACTIVE_BIN" ] && [ ! "$ACTIVE_BIN" -ef "$BIN" ]; then
+      warn "zeroclaw at $ACTIVE_BIN will shadow the v$NEW_VERSION binary installed at $BIN"
+      warn "Put $CARGO_HOME/bin earlier in your PATH to use the new binary"
     fi
   fi
-elif [[ "$SKIP_ONBOARD" == true ]]; then
-  step_dot "Skipping configuration (run zeroclaw onboard later)"
-elif [[ -z "$ZEROCLAW_BIN" ]]; then
-  warn "ZeroClaw binary not found — cannot configure provider"
-fi
-
-# Ensure config.toml and workspace scaffold exist even when onboard was
-# skipped, unavailable, or failed (e.g. --skip-build --prefer-prebuilt
-# without an API key, or when the binary could not run onboard).
-_native_config_dir="${ZEROCLAW_CONFIG_DIR:-$HOME/.zeroclaw}"
-_native_workspace_dir="${ZEROCLAW_WORKSPACE:-$_native_config_dir/workspace}"
-ensure_default_config_and_workspace "$_native_config_dir" "$_native_workspace_dir" "$PROVIDER"
-
-# --- Gateway service management ---
-if [[ -n "$ZEROCLAW_BIN" ]]; then
-  # Try to install and start the gateway service
-  step_dot "Checking gateway service"
-  if "$ZEROCLAW_BIN" service install 2>/dev/null; then
-    step_ok "Gateway service installed"
-    if "$ZEROCLAW_BIN" service restart 2>/dev/null; then
-      step_ok "Gateway service restarted"
-
-    else
-      step_fail "Gateway service restart failed — re-run with zeroclaw service start"
-    fi
-  else
-    step_dot "Gateway service not installed (run zeroclaw service install later)"
+  TUI_BIN="$CARGO_HOME/bin/$TUI_BIN_NAME"
+  if [ "$WITHOUT_TUI" != true ] && [ -f "$TUI_BIN" ]; then
+    TUI_SIZE=$(du -h "$TUI_BIN" | awk '{print $1}')
+    info "Installed: $TUI_BIN ($TUI_SIZE)"
   fi
+}
 
-  # --- Post-install doctor check ---
-  step_dot "Running doctor to validate installation"
-  if "$ZEROCLAW_BIN" doctor 2>/dev/null; then
-    step_ok "Doctor complete"
-  else
-    warn "Doctor reported issues — run zeroclaw doctor --fix to resolve"
-  fi
-fi
+# ── Locate source ─────────────────────────────────────────────────
 
-# --- Determine installed version ---
-INSTALLED_VERSION=""
-if [[ -n "$ZEROCLAW_BIN" ]]; then
-  INSTALLED_VERSION="$("$ZEROCLAW_BIN" --version 2>/dev/null | awk '{print $NF}' || true)"
-fi
+  # >>> generated:source-dispatch-open by `cargo generate installers` - do not edit <<<
+if [ "${PREBUILT_OK:-false}" != true ]; then
+  # >>> end generated:source-dispatch-open <<<
 
-# --- Success banner ---
-echo
-if [[ -n "$INSTALLED_VERSION" ]]; then
-  echo -e "${BOLD_BLUE}${CRAB} ZeroClaw installed successfully (ZeroClaw ${INSTALLED_VERSION})!${RESET}"
-else
-  echo -e "${BOLD_BLUE}${CRAB} ZeroClaw installed successfully!${RESET}"
-fi
-
-if [[ -x "$HOME/.cargo/bin/zeroclaw" ]] && ! have_cmd zeroclaw; then
   echo
-  warn "zeroclaw is installed in $HOME/.cargo/bin, but that directory is not in PATH for this shell."
-  warn 'Run: export PATH="$HOME/.cargo/bin:$PATH"'
-  step_dot "To persist it, add that export line to ~/.bashrc, ~/.zshrc, or your shell profile, then open a new shell."
-fi
+  printf "%s\n" "$(bold "ZeroClaw — source install")"
+  if [ "$PREFIX" != "$HOME" ]; then
+    printf "  prefix: %s\n" "$(bold "$PREFIX")"
+  fi
+  echo
 
-if [[ "$INSTALL_MODE" == "upgrade" ]]; then
-  step_dot "Upgrade complete"
-fi
-
-# --- Dashboard URL ---
-GATEWAY_PORT=42617
-DASHBOARD_URL="http://127.0.0.1:${GATEWAY_PORT}"
-echo
-echo -e "${BOLD}Dashboard URL:${RESET} ${BLUE}${DASHBOARD_URL}${RESET}"
-
-# --- Copy to clipboard ---
-COPIED_TO_CLIPBOARD=false
-if [[ -t 1 ]]; then
-  case "$OS_NAME" in
-    Darwin)
-      if have_cmd pbcopy; then
-        printf '%s' "$DASHBOARD_URL" | pbcopy 2>/dev/null && COPIED_TO_CLIPBOARD=true
-      fi
-      ;;
-    Linux)
-      if have_cmd xclip; then
-        printf '%s' "$DASHBOARD_URL" | xclip -selection clipboard 2>/dev/null && COPIED_TO_CLIPBOARD=true
-      elif have_cmd xsel; then
-        printf '%s' "$DASHBOARD_URL" | xsel --clipboard 2>/dev/null && COPIED_TO_CLIPBOARD=true
-      elif have_cmd wl-copy; then
-        printf '%s' "$DASHBOARD_URL" | wl-copy 2>/dev/null && COPIED_TO_CLIPBOARD=true
-      fi
-      ;;
-  esac
-fi
-if [[ "$COPIED_TO_CLIPBOARD" == true ]]; then
-  step_ok "Copied to clipboard"
-fi
-
-# --- Open in browser ---
-if [[ -t 1 ]]; then
-  case "$OS_NAME" in
-    Darwin)
-      if have_cmd open; then
-        open "$DASHBOARD_URL" 2>/dev/null && step_ok "Opened in your browser"
-      fi
-      ;;
-    Linux)
-      if have_cmd xdg-open; then
-        xdg-open "$DASHBOARD_URL" 2>/dev/null && step_ok "Opened in your browser"
-      fi
-      ;;
-  esac
-fi
-
-echo
-echo -e "${BOLD}Next steps:${RESET}"
-echo -e "  ${DIM}zeroclaw status${RESET}"
-echo -e "  ${DIM}zeroclaw agent -m \"Hello, ZeroClaw!\"${RESET}"
-echo -e "  ${DIM}zeroclaw gateway${RESET}"
-if [[ "$DEVICE_CLASS" == "desktop" ]]; then
-  if [[ "$DESKTOP_APP_DETECTED" == true ]]; then
-    echo -e "  ${DIM}zeroclaw desktop${RESET}                ${DIM}# Launch the menu bar app${RESET}"
+  if [ -f "Cargo.toml" ] && grep -q "zeroclaw" "Cargo.toml" 2>/dev/null; then
+    INSTALL_DIR="$(pwd)"
+    info "Building from $(pwd)"
+  elif [ -d "$INSTALL_DIR/.git" ]; then
+    if [ "$DRY_RUN" = true ]; then
+      info "[dry-run] Would update source in $INSTALL_DIR before building"
+    else
+      info "Updating source in $INSTALL_DIR"
+      git -C "$INSTALL_DIR" pull --ff-only --quiet 2>/dev/null || {
+        warn "Fast-forward pull failed — resetting to origin/master"
+        git -C "$INSTALL_DIR" fetch origin master --quiet
+        git -C "$INSTALL_DIR" reset --hard origin/master --quiet
+      }
+    fi
+    cd "$INSTALL_DIR"
+  elif [ "$DRY_RUN" = true ]; then
+    if [ -n "$USER_FEATURES" ]; then
+      warn "[dry-run] Feature validation was skipped because the source checkout is unavailable; user-provided features will be validated during an actual run."
+    fi
+    info "[dry-run] Would clone $REPO_URL into $INSTALL_DIR"
+    info "[dry-run] Would build from that checkout and install to $CARGO_HOME/bin"
+    exit 0
   else
-    echo -e "  ${DIM}zeroclaw desktop --install${RESET}      ${DIM}# Download the companion app${RESET}"
+    info "Cloning into $INSTALL_DIR"
+    mkdir -p "$(dirname "$INSTALL_DIR")"
+    git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
+    cd "$INSTALL_DIR"
+  fi
+
+  # ── Parse Cargo.toml ──────────────────────────────────────────────
+
+  parse_cargo_toml "Cargo.toml"
+
+  printf "  Version: %s (MSRV: %s, edition: %s)\n" "$(bold "$VERSION")" "$MSRV" "$EDITION"
+
+  # ── Preflight: Rust ───────────────────────────────────────────────
+
+  # >>> generated:rust-bootstrap by `cargo generate installers` - do not edit <<<
+  NEED_RUST=false
+  if ! command -v rustc >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1; then
+    NEED_RUST=true
+  elif [ "$PREFIX" != "$HOME" ] && [ ! -d "$RUSTUP_HOME/toolchains" ]; then
+    NEED_RUST=true
+  fi
+
+  if [ "$NEED_RUST" = true ]; then
+    if [ "$DRY_RUN" = true ]; then
+      warn "[dry-run] Would install Rust via rustup into $RUSTUP_HOME"
+    else
+      warn "Installing Rust via rustup into $CARGO_HOME"
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y \
+        --no-modify-path --default-toolchain stable
+      . "$CARGO_HOME/env"
+    fi
+  fi
+
+  if [ "$DRY_RUN" != true ]; then
+    RUST_VERSION=$(rustc --version | awk '{print $2}')
+    if ! version_gte "$RUST_VERSION" "$MSRV"; then
+      die "Rust $RUST_VERSION is too old. ZeroClaw requires $MSRV+ (edition $EDITION). Run: rustup update stable"
+    fi
+    info "Rust $RUST_VERSION (>= $MSRV)"
+  fi
+  # >>> end generated:rust-bootstrap <<<
+
+  # ── Build feature flags ──────────────────────────────────────────
+  #
+  # Cargo cannot remove individual entries from `default`, so toggling
+  # `gateway` off requires `--no-default-features` plus an explicit list
+  # of the rest. Derive that list from $DEFAULT_FEATURES (parsed from
+  # Cargo.toml above) so it stays in sync automatically.
+
+  CARGO_FLAGS=""
+
+  if [ "$MINIMAL" = true ]; then
+    CARGO_FLAGS="--no-default-features"
+  fi
+
+  # `--cli-only` is its own complete feature set (resolved below); options
+  # that would change it were refused after parsing, and `--without-gateway`
+  # adds nothing to a set without the gateway.
+  if [ "$PRESET" = "cli-only" ]; then
+    WITH_GATEWAY=""
+  fi
+
+  # `--without-gateway` overrides the default-features set: switch to
+  # --no-default-features and re-add everything in `default` except gateway.
+  if [ "$WITH_GATEWAY" = "false" ]; then
+    defaults_no_gateway=$(printf '%s' "$DEFAULT_FEATURES" | tr ',' '\n' | grep -vx gateway | paste -sd, -)
+    CARGO_FLAGS="--no-default-features"
+    if [ "$MINIMAL" != true ]; then
+      USER_FEATURES="${USER_FEATURES:+$USER_FEATURES,}$defaults_no_gateway"
+    fi
+  fi
+
+  # `--with-gateway` is a no-op when default features are on (gateway is
+  # already there), and additive when --no-default-features is in play.
+  if [ "$WITH_GATEWAY" = "true" ]; then
+    case "$CARGO_FLAGS" in
+    *--no-default-features*) USER_FEATURES="${USER_FEATURES:+$USER_FEATURES,}gateway" ;;
+    esac
+  fi
+
+  # Resolving these presets through Cargo can compile the registry tool.
+  if [ "$DRY_RUN" = true ] && { [ "$PRESET" = "full" ] || [ "$PRESET" = "cli-only" ]; }; then
+    validate_user_features
+    info "[dry-run] Would resolve the $PRESET feature preset before building and installing to $CARGO_HOME/bin"
+    exit 0
+  fi
+
+  # `--preset full` must actually deliver the broad bundle the installer
+  # advertises (whatsapp-web, channel-matrix, the heavyweight extras), not
+  # Cargo's lean `default`. Resolve the explicit feature list from the
+  # canonical registry (`cargo generate features --selection all`), the same
+  # source of truth the release workflow consumes, and build with
+  # --no-default-features against it so the advertised set is exact.
+  if [ "$PRESET" = "full" ]; then
+    preset_features=$(cargo run --quiet -p xtask --bin generate -- features --selection all 2>/dev/null || true)
+    if [ -n "$preset_features" ]; then
+      CARGO_FLAGS="--no-default-features"
+      USER_FEATURES="${USER_FEATURES:+$USER_FEATURES,}$preset_features"
+    else
+      warn "Could not resolve --preset full from the feature registry; falling back to default features."
+    fi
+  fi
+
+  # `--cli-only` builds the standard distribution without the dashboard, the
+  # web gateway and the ACP bridge that dials it. Resolve it from the canonical
+  # registry (`cargo generate features --selection cli-only`) for this host's
+  # target, as the release workflow resolves `dist`. Fail instead of falling
+  # back: Cargo's defaults would install the dashboard build.
+  if [ "$PRESET" = "cli-only" ]; then
+    cli_only_target=$(detect_target_triple)
+    cli_only_features=$(cargo run --quiet -p xtask --bin generate -- features --selection cli-only ${cli_only_target:+--target "$cli_only_target"} 2>/dev/null || true)
+    if [ -z "$cli_only_features" ]; then
+      die "Could not resolve the CLI-only feature set from the feature registry (cargo generate features --selection cli-only)."
+    fi
+    CARGO_FLAGS="--no-default-features"
+    USER_FEATURES="${USER_FEATURES:+$USER_FEATURES,}$cli_only_features"
+  fi
+
+  # Apply the toggle after the preset and user options have added their features.
+  # An explicitly selected `default` must also be expanded without the gateway.
+  if [ "$WITH_GATEWAY" = "false" ]; then
+    USER_FEATURES=$(printf '%s\n' "$USER_FEATURES" | tr ',[:space:]' '\n' |
+      awk -v defaults="$defaults_no_gateway" '
+        $0 == "default" { print defaults; next }
+        NF && $0 != "gateway"
+      ' | paste -sd, -)
+  fi
+
+  # Interactive picker — only when the operator did not pin features or
+  # apps via the CLI and is running under a TTY. Skipped on `--minimal`,
+  # `--preset`, `--features`, `--apps`, `--with-gateway` /
+  # `--without-gateway`, and any non-interactive run (curl | sh).
+  # >>> generated:feature-picker by `cargo generate installers` - do not edit <<<
+  if [ -t 0 ] &&
+    [ "$MINIMAL" != true ] &&
+    [ -z "$USER_FEATURES" ] &&
+    [ -z "$USER_APPS" ] &&
+    [ -z "$PRESET" ] &&
+    [ -z "$WITH_GATEWAY" ]; then
+    discover_apps
+    interactive_feature_picker "Cargo.toml"
+    # The picker pre-checks the crate defaults and lets the operator add or
+    # remove any of them, so its result is the authoritative, complete
+    # feature set — build with --no-default-features and exactly what was
+    # checked. This makes unchecking a default (e.g. gateway) actually drop
+    # it instead of silently leaving the default applied.
+    CARGO_FLAGS="--no-default-features"
+    USER_FEATURES="$PICKED_FEATURES"
+    info "Picked features: ${USER_FEATURES:-<none>}"
+    # Picker always resolves the app set explicitly (selected or none).
+    USER_APPS="${PICKED_APPS:-none}"
+    info "Picked apps: $USER_APPS"
+  fi
+
+  if [ -n "$USER_FEATURES" ]; then
+    validate_user_features
+    if [ -n "$USER_FEATURES" ]; then
+      CARGO_FLAGS="$CARGO_FLAGS --features $USER_FEATURES"
+    fi
+  fi
+  # >>> end generated:feature-picker <<<
+
+  # ── Preflight: 32-bit ARM ────────────────────────────────────────
+
+  case "$(uname -m)" in
+  armv7l | armv6l | armhf)
+    arm_features="$USER_FEATURES"
+    case "$CARGO_FLAGS" in
+    *--no-default-features*) ;;
+    *) arm_features="default${arm_features:+,$arm_features}" ;;
+    esac
+    case "$(expand_feature_rows Cargo.toml "$arm_features")" in
+    *" observability-prometheus "*)
+      die "32-bit ARM detected — 'observability-prometheus' requires 64-bit
+atomics and will not compile on this architecture.
+
+Example (agent runtime without Prometheus):
+  $0 --minimal --features agent-runtime,schema-export
+
+See all available features:
+  $0 --list-features"
+      ;;
+    esac
+    ;;
+  esac
+
+  # ── Detect existing installs ──────────────────────────────────────
+
+  PATH_BIN=$(PATH="$ORIGINAL_PATH" command -v zeroclaw 2>/dev/null || true)
+  if [ -n "$PATH_BIN" ]; then
+    PATH_VERSION=$(cli_package_version "$("$PATH_BIN" --version 2>/dev/null)" 2>/dev/null || echo "unknown")
+    TARGET_BIN="$CARGO_HOME/bin/zeroclaw"
+    if [ "$PATH_BIN" != "$TARGET_BIN" ]; then
+      warn "zeroclaw found at $PATH_BIN (v$PATH_VERSION)"
+      warn "This install targets $TARGET_BIN"
+      warn "The old binary will shadow the new one unless removed or PATH is reordered"
+    else
+      warn "Existing install: $PATH_BIN (v$PATH_VERSION)"
+    fi
+    if [ "$MINIMAL" = true ] && [ "$DRY_RUN" != true ]; then
+      if [ -t 0 ]; then
+        printf "  --minimal will produce a reduced binary (no agent runtime by default). Continue? [Y/n] "
+        read -r confirm
+        case "$confirm" in
+        [Nn]*)
+          echo "Aborted."
+          exit 0
+          ;;
+        esac
+      fi
+    fi
+    if [ "$PRESET" = "full" ] && [ "$DRY_RUN" != true ] && [ -t 1 ]; then
+      info "--preset full: building from source with the complete feature set (every channel plus heavyweight extras) resolved from the registry."
+    fi
+  fi
+
+  # ── Build profile RAM heuristic (Linux low-mem hosts) ─────────────
+
+  apply_low_mem_lto_default
+
+  # ── Build and install ─────────────────────────────────────────────
+
+  WANT_EMBEDDED_WEB=false
+  if [ "$WITH_GATEWAY" != "false" ] && selected_feature_enabled embedded-web; then
+    WANT_EMBEDDED_WEB=true
+  fi
+
+  echo
+  printf "%s\n" "$(bold "Building ZeroClaw v$VERSION")"
+  if [ -n "$CARGO_FLAGS" ]; then
+    info "Feature flags: $CARGO_FLAGS"
+  else
+    info "Feature flags: (defaults)"
+  fi
+  echo
+
+  # embedded-web includes web/dist at Rust compile time, so the dashboard must
+  # exist before cargo install reaches zeroclaw-gateway's build script.
+  if [ "$WANT_EMBEDDED_WEB" = true ]; then
+    if [ "$DRY_RUN" = true ]; then
+      info "[dry-run] Would build web dashboard before cargo install for embedded-web"
+    else
+      build_web_dashboard "$INSTALL_DIR" true
+    fi
+  fi
+
+  # >>> generated:source-cargo-install by `cargo generate installers` - do not edit <<<
+  if [ "$DRY_RUN" = true ]; then
+    # shellcheck disable=SC2086
+    info "[dry-run] Would run: cargo install --path . --locked --force $CARGO_FLAGS"
+  else
+    # shellcheck disable=SC2086
+    cargo install --path . --locked --force $CARGO_FLAGS
+  fi
+  # >>> end generated:source-cargo-install <<<
+
+  # ── Web dashboard (gateway feature only) ──────────────────────────
+  # When the install includes the `gateway` feature, build `web/dist` so
+  # the dashboard route serves something. Skips silently when the build
+  # excluded gateway (`--without-gateway`, `--minimal` without explicit
+  # gateway in --features, etc).
+  WANT_GATEWAY=true
+  case "$CARGO_FLAGS" in
+  *--no-default-features*)
+    case ",$USER_FEATURES," in
+    *,gateway,*) ;;
+    *) WANT_GATEWAY=false ;;
+    esac
+    ;;
+  esac
+  if [ "$WANT_GATEWAY" = true ]; then
+    if [ "$DRY_RUN" = true ]; then
+      if [ "$WANT_EMBEDDED_WEB" = true ]; then
+        info "[dry-run] Web dashboard would already be built for embedded-web"
+      else
+        info "[dry-run] Would build web dashboard"
+      fi
+    elif [ "$WANT_EMBEDDED_WEB" = true ]; then
+      info "Web dashboard already built for embedded-web"
+    else
+      build_web_dashboard "$INSTALL_DIR"
+    fi
+  fi
+
+  # ── Apps (standalone binaries under apps/<dir>) ──────────────────
+  # Apps connect to zeroclaw-runtime's RPC server, so they need the
+  # agent-runtime feature. Without it there's no daemon — skip apps.
+  discover_apps
+
+  # Resolve the app set: explicit --apps list, "none" to skip, or the
+  # full installable set by default. --without-tui is back-compat for
+  # dropping the TUI app from the default set.
+  # >>> generated:app-selection by `cargo generate installers` - do not edit <<<
+  if [ "$FULL_APPS" = true ] && [ -z "$USER_APPS" ]; then
+    # --full installs every discovered app (an explicit --apps still wins) —
+    # except Tauri-based apps (tauri.conf.json present): they need the Tauri
+    # toolchain + system webview deps (webkit2gtk/GTK on Linux), which most
+    # machines don't have. Request them explicitly via --apps to opt in.
+    WANT_APPS=""
+    for app in $APPS; do
+      app_path=$(app_dir_for "$app") || continue
+      if [ -f "$app_path/tauri.conf.json" ]; then
+        info "Skipping $app: Tauri app needs system webview deps — install explicitly with --apps $app"
+        continue
+      fi
+      WANT_APPS="${WANT_APPS:+$WANT_APPS }$app"
+    done
+  elif [ "$USER_APPS" = "none" ]; then
+    WANT_APPS=""
+  elif [ -n "$USER_APPS" ]; then
+    WANT_APPS=$(printf '%s' "$USER_APPS" | tr ',[:space:]' '\n' | grep -v '^$' | sort -u | paste -sd' ' -)
+    for app in $WANT_APPS; do validate_app "$app"; done
+  else
+    WANT_APPS="$DEFAULT_APPS"
+  fi
+
+  # --without-tui drops the TUI app from the resolved default or --full
+  # set (an explicit --apps list is honored as-is).
+  if [ "$WITHOUT_TUI" = true ] && [ -z "$USER_APPS" ]; then
+    WANT_APPS=$(printf '%s' "$WANT_APPS" | tr ' ' '\n' | grep -vx "$TUI_BIN_NAME" | paste -sd' ' -)
+  fi
+
+  # agent-runtime is a default feature; if defaults are stripped and it
+  # wasn't re-added, no daemon exists to back the apps.
+  case "$CARGO_FLAGS" in
+  *--no-default-features*)
+    case ",$USER_FEATURES," in
+    *,agent-runtime,*) ;;
+    *) WANT_APPS="" ;;
+    esac
+    ;;
+  esac
+
+  for app in $WANT_APPS; do
+    app_path=$(app_dir_for "$app") || continue
+    if [ "$DRY_RUN" = true ]; then
+      info "[dry-run] Would run: cargo install --path $app_path --locked --force"
+    else
+      echo
+      printf "%s\n" "$(bold "Building $app")"
+      echo
+      cargo install --path "$app_path" --locked --force
+    fi
+  done
+  # >>> end generated:app-selection <<<
+
+  # ── Summary ───────────────────────────────────────────────────────
+
+  if [ "$DRY_RUN" != true ]; then
+    BIN="$CARGO_HOME/bin/zeroclaw"
+    if [ -f "$BIN" ]; then
+      SIZE=$(du -h "$BIN" | awk '{print $1}')
+      NEW_VERSION=$(cli_package_version "$("$BIN" --version 2>/dev/null)" 2>/dev/null || echo "$VERSION")
+      echo
+      info "Installed: $BIN (v$NEW_VERSION, $SIZE)"
+
+      ACTIVE_BIN=$(PATH="$ORIGINAL_PATH" command -v zeroclaw 2>/dev/null || true)
+      if [ -n "$ACTIVE_BIN" ] && [ "$ACTIVE_BIN" != "$BIN" ]; then
+        ACTIVE_VERSION=$(cli_package_version "$("$ACTIVE_BIN" --version 2>/dev/null)" 2>/dev/null || echo "unknown")
+        echo
+        warn "$(bold "WARNING:") zeroclaw in your PATH is $ACTIVE_BIN (v$ACTIVE_VERSION)"
+        warn "It will shadow the v$NEW_VERSION binary you just installed at $BIN"
+        warn "Fix: remove the old binary or put $CARGO_HOME/bin earlier in your PATH"
+      fi
+    else
+      warn "Binary not found at expected path: $BIN"
+    fi
+    TUI_BIN="$CARGO_HOME/bin/$TUI_BIN_NAME"
+    if [ -f "$TUI_BIN" ]; then
+      TUI_SIZE=$(du -h "$TUI_BIN" | awk '{print $1}')
+      info "Installed: $TUI_BIN ($TUI_SIZE)"
+    fi
+  fi
+
+  # >>> generated:source-dispatch-close by `cargo generate installers` - do not edit <<<
+fi # end source build block
+  # >>> end generated:source-dispatch-close <<<
+
+BIN="$CARGO_HOME/bin/zeroclaw"
+
+# ── PATH setup ────────────────────────────────────────────────────
+
+  # >>> generated:path-handoff by `cargo generate installers` - do not edit <<<
+PROFILE=$(detect_shell_profile)
+EXPORT_LINE=$(shell_export_syntax)
+
+# Is our bin dir already on PATH via the profile — either pre-existing or
+# from a prior run of this installer? If so there's nothing to do.
+PATH_ALREADY_SET=false
+if [ -f "$PROFILE" ] && grep -q "$CARGO_HOME/bin" "$PROFILE" 2>/dev/null; then
+  PATH_ALREADY_SET=true
+fi
+
+print_path_help() {
+  echo
+  printf "  %s (%s):\n" "$(bold "Add to your shell profile")" "$PROFILE"
+  echo
+  printf "    %s\n" "$EXPORT_LINE"
+  echo
+  printf "  Then reload:\n"
+  echo
+  printf "    source %s\n" "$PROFILE"
+  echo
+}
+
+if [ "$PATH_ALREADY_SET" = true ]; then
+  : # already on PATH — nothing to do
+elif [ "$MODIFY_PATH" = true ] && [ "$PREFIX" = "$HOME" ]; then
+  # Auto-append to the profile, wrapped in a marker block so re-installs
+  # stay idempotent and an uninstall can strip it cleanly.
+  if [ "$DRY_RUN" = true ]; then
+    info "[dry-run] Would add $CARGO_HOME/bin to PATH in $PROFILE"
+  elif {
+    printf '\n# >>> zeroclaw >>>\n'
+    printf '%s\n' "$EXPORT_LINE"
+    printf '# <<< zeroclaw <<<\n'
+  } >>"$PROFILE" 2>/dev/null; then
+    info "Added $CARGO_HOME/bin to PATH in $PROFILE"
+    if [ "$UNIX_PATH_RELOAD" = true ]; then
+      printf "    Reload your shell or run: source %s\n" "$PROFILE"
+    fi
+  else
+    warn "Could not write to $PROFILE — add this line manually:"
+    print_path_help
+  fi
+else
+  # --no-modify-path, or a custom --prefix install we won't auto-edit for.
+  print_path_help
+fi
+  # >>> end generated:path-handoff <<<
+
+# ── Quickstart prompt ─────────────────────────────────────────────
+
+  # >>> generated:quickstart-handoff by `cargo generate installers` - do not edit <<<
+if [ "$SKIP_QUICKSTART" = false ] && [ "$DRY_RUN" != true ] && [ -f "$BIN" ]; then
+  # Skip the prompt entirely when the operator already has a configured
+  # ZeroClaw — re-installs should not re-prompt.
+  if ! quickstart_needed; then
+    info "Existing ZeroClaw config detected at $PREFIX/.zeroclaw/config.toml — skipping setup prompt."
+    info "Run '$QUICKSTART_COMMAND' to reconfigure."
+  elif [ "$GUIDED_QUICKSTART_MODE" = "offer" ] && [ -t 0 ] && [ "$PRESET" = "cli-only" ]; then
+    # A CLI-only build has no dashboard to finish setup in, so it offers the
+    # CLI quickstart alone. Bare Enter accepts it.
+    echo
+    printf "%s" "$(bold "ZeroClaw installed. Run the CLI quickstart ($QUICKSTART_COMMAND) now? [Y/n] ")"
+    read -r quickstart_choice
+    case "${quickstart_choice:-y}" in
+    [Nn]*)
+      info "Skipped setup. Run '$QUICKSTART_COMMAND' when ready."
+      ;;
+    *)
+      echo
+      "$BIN" "$QUICKSTART_SUBCOMMAND" || warn "Quickstart exited with an error — run '$QUICKSTART_COMMAND' manually"
+      ;;
+    esac
+  elif [ "$GUIDED_QUICKSTART_MODE" = "offer" ] && [ -t 0 ]; then
+    # 3-way setup choice. Bare Enter accepts the [1] CLI quickstart default;
+    # option [2] foregrounds the daemon so the operator can finish in the
+    # browser and Ctrl+C to return; [3] skips and prints a follow-up hint.
+    # Non-TTY runs fall through to the silent skip in the else branch.
+    echo
+    printf "%s\n" "$(bold "ZeroClaw installed. How would you like to complete setup?")"
+    printf "  [1] CLI quickstart  ($QUICKSTART_COMMAND)\n"
+    printf "  [2] Open gateway in browser (zeroclaw daemon + dashboard)\n"
+    printf "  [3] Skip for now\n"
+    printf "  Choice [1-3, default 1]: "
+    read -r quickstart_choice
+    case "${quickstart_choice:-1}" in
+    1 | "")
+      echo
+      "$BIN" "$QUICKSTART_SUBCOMMAND" || warn "Quickstart exited with an error — run '$QUICKSTART_COMMAND' manually"
+      ;;
+    2)
+      echo
+      info "Starting gateway daemon for browser-based setup..."
+      info "Open the dashboard in your browser; pair with the code shown in logs."
+      info "Stop the daemon with Ctrl+C when done; then run 'zeroclaw service install' for always-on."
+      "$BIN" daemon || warn "Daemon exited with an error — run 'zeroclaw daemon' manually"
+      ;;
+    3)
+      info "Skipped setup. Run '$QUICKSTART_COMMAND' (CLI) or 'zeroclaw daemon' (browser) when ready."
+      ;;
+    *)
+      warn "Unknown choice '$quickstart_choice' — skipping. Run '$QUICKSTART_COMMAND' to configure."
+      ;;
+    esac
+  else
+    info "Non-interactive — skipping setup prompt. Run '$QUICKSTART_COMMAND' to configure."
   fi
 fi
+  # >>> end generated:quickstart-handoff <<<
+
 echo
-echo -e "${BOLD}Docs:${RESET} ${BLUE}https://www.zeroclawlabs.ai/docs${RESET}"
+# Next-step hint, smartest-first: if zerocode (the TUI) was installed, that's
+# the best place to start; otherwise point at the daemon + web dashboard, then
+# fall back to a one-off CLI agent run.
+if [ -f "$CARGO_HOME/bin/$TUI_BIN_NAME" ]; then
+  info "Done. Run $(bold "$TUI_BIN_NAME") to launch the terminal UI and start working."
+elif [ "$PRESET" = "cli-only" ] && [ -f "$CARGO_HOME/bin/zeroclaw" ]; then
+  info "Done. Run $(bold "zeroclaw daemon") for the always-on daemon (this build has no dashboard),"
+  info "or $(bold "zeroclaw agent") for a one-off CLI chat."
+elif [ -f "$CARGO_HOME/bin/zeroclaw" ] && "$CARGO_HOME/bin/zeroclaw" --help 2>/dev/null | grep -q '\bdaemon\b'; then
+  info "Done. Run $(bold "zeroclaw daemon") for the always-on daemon + web dashboard,"
+  info "or $(bold "zeroclaw agent") for a one-off CLI chat."
+else
+  info "Done. Run $(bold "zeroclaw agent") to start chatting."
+fi
 echo

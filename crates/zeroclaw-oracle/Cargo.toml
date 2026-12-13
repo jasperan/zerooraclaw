@@ -1,0 +1,28 @@
+[package]
+name = "zeroclaw-oracle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Oracle AI Database layer for zerooraclaw: memory, sessions, state, prompts and in-database ONNX embeddings."
+repository.workspace = true
+homepage.workspace = true
+publish = true
+
+[dependencies]
+zeroclaw-api.workspace = true
+zeroclaw-config = { workspace = true, default-features = false }
+zeroclaw-log.workspace = true
+anyhow = "1.0"
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+oracle = { version = "0.6", features = ["chrono"] }
+serde_json = { version = "1.0", default-features = false, features = ["std"] }
+tokio = { version = "1.50", default-features = false, features = ["rt"] }
+uuid = { version = "1.22", default-features = false, features = ["v4", "std"] }
+
+[dev-dependencies]
+tokio = { version = "1.50", features = ["rt-multi-thread", "macros"] }
+
+[lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

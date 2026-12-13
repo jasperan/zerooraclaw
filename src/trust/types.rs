@@ -1,55 +1,8 @@
 use chrono::{DateTime, Utc};
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-/// Configuration for trust scoring
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct TrustConfig {
-    /// Initial trust score for new domains (default 0.8)
-    #[serde(default = "default_initial_score")]
-    pub initial_score: f64,
-    /// Half-life for trust decay in days (default 30)
-    #[serde(default = "default_decay_half_life")]
-    pub decay_half_life_days: f64,
-    /// Score below which regression is flagged (default 0.5)
-    #[serde(default = "default_regression_threshold")]
-    pub regression_threshold: f64,
-    /// Score penalty per correction event (default 0.05)
-    #[serde(default = "default_correction_penalty")]
-    pub correction_penalty: f64,
-    /// Score boost per success event (default 0.01)
-    #[serde(default = "default_success_boost")]
-    pub success_boost: f64,
-}
-
-fn default_initial_score() -> f64 {
-    0.8
-}
-fn default_decay_half_life() -> f64 {
-    30.0
-}
-fn default_regression_threshold() -> f64 {
-    0.5
-}
-fn default_correction_penalty() -> f64 {
-    0.05
-}
-fn default_success_boost() -> f64 {
-    0.01
-}
-
-impl Default for TrustConfig {
-    fn default() -> Self {
-        Self {
-            initial_score: default_initial_score(),
-            decay_half_life_days: default_decay_half_life(),
-            regression_threshold: default_regression_threshold(),
-            correction_penalty: default_correction_penalty(),
-            success_boost: default_success_boost(),
-        }
-    }
-}
+pub use zeroclaw_config::scattered_types::TrustConfig;
 
 /// Per-domain trust score
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,8 +58,7 @@ impl TrustTracker {
 
     /// Get current trust score for domain (initializes if missing)
     pub fn get_score(&mut self, domain: &str) -> f64 {
-        self.ensure_domain(domain);
-        self.scores[domain].score
+        self.ensure_domain(domain).score
     }
 
     /// Record a correction event — reduces trust
@@ -116,11 +68,11 @@ impl TrustTracker {
         correction_type: CorrectionType,
         description: &str,
     ) {
-        self.ensure_domain(domain);
         let now = Utc::now();
+        let correction_penalty = self.config.correction_penalty;
 
-        let score = self.scores.get_mut(domain).unwrap();
-        score.score = (score.score - self.config.correction_penalty).max(0.0);
+        let score = self.ensure_domain(domain);
+        score.score = (score.score - correction_penalty).max(0.0);
         score.last_updated = now;
         score.event_count += 1;
 
@@ -134,11 +86,11 @@ impl TrustTracker {
 
     /// Record a success — small boost to trust
     pub fn record_success(&mut self, domain: &str) {
-        self.ensure_domain(domain);
         let now = Utc::now();
+        let success_boost = self.config.success_boost;
 
-        let score = self.scores.get_mut(domain).unwrap();
-        score.score = (score.score + self.config.success_boost).min(1.0);
+        let score = self.ensure_domain(domain);
+        score.score = (score.score + success_boost).min(1.0);
         score.last_updated = now;
         score.event_count += 1;
     }
@@ -221,17 +173,120 @@ impl TrustTracker {
         &self.config
     }
 
-    fn ensure_domain(&mut self, domain: &str) {
-        if !self.scores.contains_key(domain) {
-            self.scores.insert(
-                domain.to_string(),
-                TrustScore {
-                    domain: domain.to_string(),
-                    score: self.config.initial_score,
-                    last_updated: Utc::now(),
-                    event_count: 0,
-                },
-            );
+    fn ensure_domain(&mut self, domain: &str) -> &mut TrustScore {
+        let initial_score = self.config.initial_score;
+        self.scores
+            .entry(domain.to_string())
+            .or_insert_with(|| TrustScore {
+                domain: domain.to_string(),
+                score: initial_score,
+                last_updated: Utc::now(),
+                event_count: 0,
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{Duration, Utc};
+    use zeroclaw_config::scattered_types::TrustConfig;
+
+    fn cfg() -> TrustConfig {
+        TrustConfig::default()
+    }
+
+    #[test]
+    fn new_domain_starts_at_initial_score() {
+        let mut t = TrustTracker::new(cfg());
+        let score = t.get_score("reasoning");
+        assert!((score - 0.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn correction_reduces_score() {
+        let mut t = TrustTracker::new(cfg());
+        t.record_correction("reasoning", CorrectionType::UserOverride, "desc");
+        let score = t.get_score("reasoning");
+        assert!(
+            score < 0.8,
+            "score should drop after correction, got {score}"
+        );
+    }
+
+    #[test]
+    fn success_boosts_score() {
+        let mut t = TrustTracker::new(cfg());
+        // Start below initial_score
+        t.record_correction("reasoning", CorrectionType::QualityFailure, "d");
+        let before = t.get_score("reasoning");
+        t.record_success("reasoning");
+        let after = t.get_score("reasoning");
+        assert!(after > before, "score should increase after success");
+    }
+
+    #[test]
+    fn score_clamped_to_zero_on_excess_correction() {
+        let mut t = TrustTracker::new(cfg());
+        for _ in 0..200 {
+            t.record_correction("d", CorrectionType::SopDeviation, "x");
         }
+        assert!(t.get_score("d") >= 0.0);
+    }
+
+    #[test]
+    fn score_clamped_to_one_on_excess_success() {
+        let mut t = TrustTracker::new(cfg());
+        for _ in 0..200 {
+            t.record_success("d");
+        }
+        assert!(t.get_score("d") <= 1.0);
+    }
+
+    #[test]
+    fn apply_decay_moves_score_toward_initial() {
+        let mut t = TrustTracker::new(cfg());
+        for _ in 0..50 {
+            t.record_success("d");
+        }
+        let high = t.get_score("d");
+        assert!(high > 0.8);
+        let future = Utc::now() + Duration::days(100);
+        t.apply_decay(future);
+        let decayed = t.get_score("d");
+        assert!(decayed < high, "decay should pull score down toward 0.8");
+    }
+
+    #[test]
+    fn check_regression_below_threshold() {
+        let mut t = TrustTracker::new(cfg());
+        for _ in 0..20 {
+            t.record_correction("d", CorrectionType::UserOverride, "x");
+        }
+        let score = t.get_score("d");
+        // Precondition: if this fires, config defaults changed and the test needs updating.
+        assert!(
+            score < t.config().regression_threshold,
+            "expected score {score} to be below regression_threshold {}",
+            t.config().regression_threshold
+        );
+        assert!(t.check_regression("d").is_some());
+    }
+
+    #[test]
+    fn get_effective_autonomy_reduces_on_regression() {
+        let mut t = TrustTracker::new(cfg());
+        for _ in 0..20 {
+            t.record_correction("d", CorrectionType::SopDeviation, "x");
+        }
+        // Precondition: score must be below threshold; if not, config defaults changed.
+        assert!(
+            t.get_score("d") < t.config().regression_threshold,
+            "expected score to be below regression_threshold after 20 corrections"
+        );
+        assert!(t.check_regression("d").is_some());
+        assert_eq!(t.get_effective_autonomy("d", "full"), "supervised");
+        assert_eq!(t.get_effective_autonomy("d", "supervised"), "read_only");
+        assert_eq!(t.get_effective_autonomy("d", "read_only"), "read_only");
     }
 }
