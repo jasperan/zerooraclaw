@@ -88,7 +88,7 @@ in
     preBuild = ''
       cp ${openapiSpec}/api-descriptions.ts src/lib/api-descriptions.ts
       cp ${openapiSpec}/api-enums.ts src/lib/api-enums.ts
-      npx --no-install openapi-typescript ${openapiSpec}/openapi.json \
+      node scripts/openapi-typescript.mjs ${openapiSpec}/openapi.json \
         -o src/lib/api-generated.ts
     '';
 
