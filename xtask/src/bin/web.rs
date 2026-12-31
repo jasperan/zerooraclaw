@@ -188,14 +188,13 @@ fn gen_api(web_dir: &Path, spec_path: &Path) -> Result<()> {
     let out_arg = out_rel
         .to_str()
         .context("api-generated.ts path is not valid utf-8")?;
-    run_cmd(Command::new(bin("npx")).current_dir(web_dir).args([
-        "--no-install",
-        "openapi-typescript",
+    run_cmd(Command::new("node").current_dir(web_dir).args([
+        "scripts/openapi-typescript.mjs",
         spec_arg,
         "-o",
         out_arg,
     ]))
-    .context("`npx openapi-typescript` failed (run `cargo web install` first?)")
+    .context("`node scripts/openapi-typescript.mjs` failed (run `cargo web install` first?)")
 }
 
 fn bin(tool: &str) -> String {
